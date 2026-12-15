@@ -300,7 +300,7 @@ class HometableCard extends LitElement {
       background: linear-gradient(
         to right,
         color-mix(in srgb, var(--primary-text-color) 9%, transparent) var(--sr, 25%),
-        color-mix(in srgb, #b88c55 20%, transparent) var(--sr, 25%) var(--ss, 75%),
+        color-mix(in srgb, #e3c067 22%, transparent) var(--sr, 25%) var(--ss, 75%),
         color-mix(in srgb, var(--primary-text-color) 9%, transparent) var(--ss, 75%)
       );
     }

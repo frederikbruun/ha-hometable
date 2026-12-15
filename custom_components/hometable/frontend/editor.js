@@ -40,7 +40,7 @@ const ACTION_LABEL = {
 };
 // Matches MAX_STEPS in const.py.
 const MAX_STEPS = 6;
-const BRIGHTNESS_COLOR = COLORS.amber;
+const BRIGHTNESS_COLOR = COLORS.yellow;
 
 const domainOf = (entityId) => entityId.split(".")[0];
 

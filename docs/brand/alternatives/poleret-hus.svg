@@ -9,7 +9,7 @@
   <!-- House outline with two timeline tracks and a now marker. -->
   <path d="M60 116 L128 58 L196 116 V194 Q196 206 184 206 H72 Q60 206 60 194 Z" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linejoin="round"/>
   <rect x="84" y="124" width="88" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.28"/>
-  <rect x="84" y="124" width="52" height="20" rx="10" fill="#F0CA9B"/>
+  <rect x="84" y="124" width="52" height="20" rx="10" fill="#E3C067"/>
   <rect x="84" y="156" width="88" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.28"/>
   <rect x="118" y="156" width="54" height="20" rx="10" fill="#D3C6ED"/>
   <rect x="142" y="112" width="8" height="74" rx="4" fill="#FFFFFF"/>
