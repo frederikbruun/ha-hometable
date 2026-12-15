@@ -95,6 +95,7 @@ class HometableEditor extends LitElement {
     active: { type: Boolean },
     _stale: { state: true },
     _resetOnDelete: { state: true },
+    _confirmDiscard: { state: true },
   };
 
   willUpdate(changed) {
@@ -116,6 +117,7 @@ class HometableEditor extends LitElement {
       this._query = "";
       this._stale = null;
       this._resetOnDelete = true;
+      this._confirmDiscard = false;
     }
   }
 
@@ -146,6 +148,19 @@ class HometableEditor extends LitElement {
     this.dispatchEvent(new CustomEvent("editor-close"));
   }
 
+  /** Close, but ask first if there are unsaved changes. Used by X, Cancel, the scrim and Escape. */
+  requestClose() {
+    if (this._saving) return;
+    if (this._confirmDiscard || !this.dirty) {
+      this._close();
+      return;
+    }
+    this._confirmDelete = false;
+    this._stale = null;
+    this._confirmDiscard = true;
+    this.updateComplete.then(() => this.renderRoot.querySelector(".discard-keep")?.focus());
+  }
+
   // --------------------------------------------------------------- render
 
   render() {
@@ -153,11 +168,11 @@ class HometableEditor extends LitElement {
     const t = this.t;
     const m = this._m;
     return html`
-      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && !this.dirty && this._close()}>
+      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this.requestClose()}>
         <section class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="ed-title">
           <header class="sheet-head">
             <h2 id="ed-title">${m.id ? t.editorEdit : t.editorNew}</h2>
-            <button class="icon-btn" aria-label=${t.close} @click=${this._close}>
+            <button class="icon-btn" aria-label=${t.close} @click=${() => this.requestClose()}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>
           </header>
@@ -281,7 +296,11 @@ class HometableEditor extends LitElement {
             ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
           </div>
           <footer class="sheet-foot">
-            ${this._stale
+            ${this._confirmDiscard
+              ? html`<span class="confirm" role="alert">${t.discardQuestion}</span>
+                  <button class="btn danger" @click=${() => this._close()}>${t.discard}</button>
+                  <button class="btn primary discard-keep" @click=${() => (this._confirmDiscard = false)}>${t.keepEditing}</button>`
+              : this._stale
               ? html`<span class="confirm">${t.staleQuestion(this._stale.stale_entities.length)}</span>
                   <button class="btn" ?disabled=${this._saving} @click=${() => this._commit(this._stale, false)}>${t.leaveAsIs}</button>
                   <button class="btn primary" ?disabled=${this._saving} @click=${() => this._commit(this._stale, true)}>${t.resetNow}</button>`
@@ -314,7 +333,7 @@ class HometableEditor extends LitElement {
             <span class="spacer"></span>
             ${this._confirmDelete
               ? nothing
-              : html`<button class="btn" @click=${this._close}>${t.cancel}</button>
+              : html`<button class="btn" @click=${() => this.requestClose()}>${t.cancel}</button>
                   <button class="btn primary" ?disabled=${this._saving} @click=${this._save}>
                     ${this._saving ? t.saving : t.save}
                   </button>`}
