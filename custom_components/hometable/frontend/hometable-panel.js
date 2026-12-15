@@ -26,6 +26,7 @@ import {
   formatModelPoint,
 } from "./format.js";
 import "./editor.js";
+import "./pause-sheet.js";
 
 const HOUR_PX = 26; // week view
 const DAY_MIN = 1440;
@@ -80,6 +81,7 @@ class HometablePanel extends LitElement {
     _drag: { state: true },
     _convertProblems: { state: true },
     _offerDisable: { state: true },
+    _pauseSheet: { state: true },
   };
 
   constructor() {
@@ -115,7 +117,9 @@ class HometablePanel extends LitElement {
     document.addEventListener("visibilitychange", this._onVisible);
     this._onKey = (ev) => {
       if (ev.key !== "Escape") return;
-      if (this._editor) {
+      if (this._pauseSheet) {
+        this._pauseSheet = null;
+      } else if (this._editor) {
         const editor = this.renderRoot.querySelector("hometable-editor");
         if (editor) editor.requestClose({ escape: true });
         else this._editor = null;
@@ -534,6 +538,7 @@ class HometablePanel extends LitElement {
       <main class="content">
         ${this._renderControls()}
         ${this._data?.truncated && !this._error ? html`<p class="note truncated" role="status">${t.truncated}</p>` : nothing}
+        ${this._vacationBanner()}
         ${this._offerDisable
           ? html`<div class="note offer card" role="status">
               <span>${t.offerDisableScheduler(this._offerDisable.name)}</span>
@@ -584,6 +589,25 @@ class HometablePanel extends LitElement {
               else this._confirmLoaded(ev.detail.id);
             }}
           ></hometable-editor>`
+        : nothing}
+      ${this._pauseSheet
+        ? html`<hometable-pause
+            ?dark=${this.hasAttribute("dark")}
+            .hass=${this.hass}
+            .L=${this._L}
+            .item=${this._pauseSheet.item || null}
+            .pauses=${this._data?.pauses || []}
+            .items=${(this._data?.items || [])
+              .filter((i) => i.kind === "automation" && i.timed)
+              .sort((a, b) => a.name.localeCompare(b.name))}
+            @pause-close=${() => (this._pauseSheet = null)}
+            @pause-changed=${(ev) => {
+              this._pauseSheet = null;
+              this._detailKey = null;
+              this._showToast(ev.detail.message);
+              this._fetch(true);
+            }}
+          ></hometable-pause>`
         : nothing}
       ${this._toast ? html`<div class="toast" role="status">${this._toast}</div>` : nothing}
     `;
@@ -656,6 +680,9 @@ class HometablePanel extends LitElement {
             @click=${() => (this._filtersOpen = !this._filtersOpen)}
           >
             <ha-icon icon="mdi:tune-variant"></ha-icon>
+          </button>
+          <button class="btn pausebtn" aria-label=${t.pauseTitle} title=${t.pauseTitle} @click=${() => (this._pauseSheet = {})}>
+            <ha-icon icon="mdi:beach"></ha-icon><span class="pauselabel">${t.pauseTitle}</span>
           </button>
           <select aria-label=${t.allAreas} .value=${this._area} @change=${(ev) => (this._area = ev.target.value)}>
             <option value="">${t.allAreas}</option>
@@ -791,7 +818,13 @@ class HometablePanel extends LitElement {
     const color = this._color(item);
     const summary = occ.length ? this._summary(item, occ) : t.notToday;
     const clash = item.conflicts?.length && enabled;
-    const label = [item.name, !enabled ? t.disabled : null, item.conditional ? t.onlyIf : null, clash ? t.conflict : null, summary]
+    const label = [
+      item.name,
+      item.paused_until ? t.paused : !enabled ? t.disabled : null,
+      item.conditional ? t.onlyIf : null,
+      clash ? t.conflict : null,
+      summary,
+    ]
       .filter(Boolean)
       .join(", ");
     return html`
@@ -808,7 +841,11 @@ class HometablePanel extends LitElement {
           <div class="ltext">
             <div class="name">${item.name}</div>
             <div class="sub">
-              ${!enabled ? html`<span class="badge">${t.disabled}</span>` : nothing}
+              ${item.paused_until
+                ? html`<span class="badge paused">${t.paused}</span>`
+                : !enabled
+                ? html`<span class="badge">${t.disabled}</span>`
+                : nothing}
               ${item.kind === "scheduler" ? html`<span class="badge">${t.kindScheduler}</span>` : nothing}
               ${clash ? html`<ha-icon class="clash" icon="mdi:alert" title=${t.conflict}></ha-icon>` : nothing}
               ${item.conditional ? html`<ha-icon class="cond" icon="mdi:filter-variant" title=${t.onlyIf}></ha-icon>` : nothing}
@@ -837,11 +874,17 @@ class HometablePanel extends LitElement {
     }
     if (o.end_min !== null && o.end_min !== undefined) {
       const width = ((o.end_min - o.start_min) / DAY_MIN) * 100;
-      const cls = ["bar", o.kind === "band" ? "band" : "", o.continued ? "cont-l" : "", o.continues ? "cont-r" : ""].join(" ");
+      const cls = [
+        "bar",
+        o.kind === "band" ? "band" : "",
+        o.continued ? "cont-l" : "",
+        o.continues ? "cont-r" : "",
+        o.paused ? "paused" : "",
+      ].join(" ");
       const label = o.kind === "band" ? this._summary(item) : `${o.start}–${o.end}`;
       return html`<div class=${cls} style="left:${pct(o.start_min)};width:${width}%" title=${label}></div>`;
     }
-    return html`<div class="pt ${o.kind === "pattern" ? "small" : ""}" style="left:${pct(o.start_min)}" title=${o.start}>
+    return html`<div class="pt ${o.kind === "pattern" ? "small" : ""} ${o.paused ? "paused" : ""}" style="left:${pct(o.start_min)}" title=${o.start}>
       <span class="pt-time tnum">${o.start}</span>
     </div>`;
   }
@@ -1194,6 +1237,19 @@ class HometablePanel extends LitElement {
                     <span class="grow">${t.lastRun}</span>
                     <span class="val tnum">${formatRelative(this.hass.states[item.entity_id]?.attributes?.last_triggered || item.last_triggered, L)}</span>
                   </div>
+                  ${item.paused_until
+                    ? html`<div class="rowline">
+                        <span class="cat small" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
+                        <span class="grow">${this._pausedText(item)}</span>
+                        <button class="btn" @click=${() => this._resume(item)}>${t.resumeNow}</button>
+                      </div>`
+                    : item.timed
+                    ? html`<button class="rowline clickable pauserow" @click=${() => (this._pauseSheet = { item })}>
+                        <span class="cat small" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
+                        <span class="grow">${t.pauseThis}</span>
+                        <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+                      </button>`
+                    : nothing}
                 </div>`
               : nothing}
             ${item.managed && !item.model ? html`<p class="note">${t.editedOutside}</p>` : nothing}
@@ -1238,6 +1294,45 @@ class HometablePanel extends LitElement {
         </section>
       </div>
     `;
+  }
+
+  _pausedText(item) {
+    const t = this._t;
+    if (item.paused_until === "indefinite") return t.pausedIndefinite;
+    const locale = this._L.lang === "da" ? "da-DK" : "en-GB";
+    const when = new Date(item.paused_until).toLocaleString(locale, {
+      timeZone: this.hass.config.time_zone,
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    return t.pausedUntil(when);
+  }
+
+  async _resume(item) {
+    try {
+      await this.hass.callWS({ type: "hometable/pause/release", entity_id: item.entity_id });
+      this._showToast(this._t.resumed);
+      this._fetch(true);
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
+  /** A note while every timed automation is paused on the shown day. */
+  _vacationBanner() {
+    const pauses = this._data?.pauses || [];
+    const t = this._t;
+    const dayStart = new Date(`${isoDate(this._selected)}T12:00:00`);
+    const hit = pauses.find(
+      (p) => p.targets === "all" && new Date(p.start) <= dayStart && (!p.end || new Date(p.end) > dayStart)
+    );
+    if (!hit) return nothing;
+    return html`<button class="note vacation card" @click=${() => (this._pauseSheet = {})}>
+      <ha-icon icon="mdi:beach"></ha-icon>
+      <span>${hit.id === "vacation" ? t.vacationBanner : t.pauseBanner}</span>
+    </button>`;
   }
 
   _problemText(problem) {
@@ -2100,6 +2195,49 @@ class HometablePanel extends LitElement {
         padding-top: 10px;
         border-top: 1px dashed var(--tp-line);
       }
+      .bar.paused,
+      .pt.paused {
+        opacity: 0.35;
+        background-image: repeating-linear-gradient(
+          135deg,
+          transparent 0 4px,
+          color-mix(in srgb, var(--tp-surface) 70%, transparent) 4px 7px
+        );
+      }
+      .badge.paused {
+        background: color-mix(in srgb, #0e9f8e 16%, transparent);
+        color: #0b7a6d;
+      }
+      :host([dark]) .badge.paused {
+        color: #5fd6c6;
+      }
+      .pausebtn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .pauserow {
+        width: 100%;
+        border: none;
+        background: none;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+      }
+      .note.vacation {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        margin: 0 0 12px;
+        padding: 12px 16px;
+        border: none;
+        font: inherit;
+        text-align: left;
+        color: inherit;
+        cursor: pointer;
+        background: color-mix(in srgb, #0e9f8e 12%, var(--tp-surface));
+      }
       .note.offer .actions {
         display: flex;
         gap: 8px;
@@ -2220,6 +2358,12 @@ class HometablePanel extends LitElement {
         }
         .filter-toggle[aria-expanded="true"] {
           color: var(--tp-accent-ink);
+        }
+        .pausebtn {
+          padding: 8px;
+        }
+        .pauselabel {
+          display: none;
         }
         .filters > select,
         .filters > .check {
