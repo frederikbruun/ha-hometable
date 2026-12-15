@@ -8,6 +8,7 @@ import {
   formatSun,
   hhmmToMinutes,
   minutesToHHMM,
+  COLORS,
   SUN_COLORS,
   WEEKDAY_KEYS,
   catStyle,
@@ -39,7 +40,7 @@ const ACTION_LABEL = {
 };
 // Matches MAX_STEPS in const.py.
 const MAX_STEPS = 6;
-const BRIGHTNESS_COLOR = "#F0A913";
+const BRIGHTNESS_COLOR = COLORS.amber;
 
 const domainOf = (entityId) => entityId.split(".")[0];
 
@@ -75,11 +76,11 @@ function rgbToHex(rgb) {
 }
 
 const CONDITION_LOOK = {
-  someone_home: { color: "#ADE127", icon: "mdi:home" },
-  nobody_home: { color: "#ADE127", icon: "mdi:home-export-outline" },
-  state: { color: "#51AAFC", icon: "mdi:toggle-switch-outline" },
-  below: { color: "#FB8A3F", icon: "mdi:thermometer-low" },
-  above: { color: "#FB8A3F", icon: "mdi:thermometer-high" },
+  someone_home: { color: COLORS.green, icon: "mdi:home" },
+  nobody_home: { color: COLORS.green, icon: "mdi:home-export-outline" },
+  state: { color: COLORS.blue, icon: "mdi:toggle-switch-outline" },
+  below: { color: COLORS.orange, icon: "mdi:thermometer-low" },
+  above: { color: COLORS.orange, icon: "mdi:thermometer-high" },
 };
 
 class HometableEditor extends LitElement {
@@ -424,7 +425,7 @@ class HometableEditor extends LitElement {
       <input type="radio" name="mode-${which}" .checked=${mode === value} @change=${() => setMode(value)} />
     </label>`;
     return html`<div class="card rows">
-      ${option("clock", t.clock, "mdi:clock-outline", "#007FF7")}
+      ${option("clock", t.clock, "mdi:clock-outline", COLORS.accent)}
       ${option("sunrise", t.sunrise, "mdi:weather-sunset-up", SUN_COLORS.sunrise)}
       ${option("sunset", t.sunset, "mdi:weather-sunset-down", SUN_COLORS.sunset)}
       ${point.type === "sun"
@@ -479,7 +480,7 @@ class HometableEditor extends LitElement {
     const t = this.t;
     const m = this._m;
     const first = m.targets[0];
-    const cat = first ? categoryForDomain(domainOf(first.entity_id)) : { color: "#007FF7", icon: "mdi:calendar-clock" };
+    const cat = first ? categoryForDomain(domainOf(first.entity_id)) : { color: COLORS.accent, icon: "mdi:calendar-clock" };
     const start = this._pointMinutes(m.start);
     const end = this._hasEnd ? this._pointMinutes(m.end) : null;
     const pct = (v) => `${(Math.max(0, Math.min(1440, v)) / 1440) * 100}%`;
@@ -548,7 +549,7 @@ class HometableEditor extends LitElement {
       <div class="card rows steps">
         ${steps.map(
           (step, i) => html`<div class="rowline">
-            <span class="cat small" style=${catStyle("#0069D9")}><ha-icon icon="mdi:debug-step-over"></ha-icon></span>
+            <span class="cat small" style=${catStyle(COLORS.accent)}><ha-icon icon="mdi:debug-step-over"></ha-icon></span>
             <span class="grow">${t.stepN(i + 1)}</span>
             ${step.at.type === "time"
               ? html`<input
