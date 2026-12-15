@@ -68,6 +68,13 @@ export function formatPoint(point, hass, L) {
   return "";
 }
 
+/** A point from an editor model ({type: "time"|"sun", ...}) in words. */
+export function formatModelPoint(point, L) {
+  if (!point) return "";
+  if (point.type === "time") return L.lang === "da" ? `Kl. ${point.time}` : `At ${point.time}`;
+  return formatSun(point.event, point.offset || 0, L);
+}
+
 function patternText(pattern, L) {
   const { hours, minutes, seconds } = pattern;
   const da = L.lang === "da";

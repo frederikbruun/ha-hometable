@@ -12,6 +12,7 @@ import {
   WEEKDAY_KEYS,
   catStyle,
   formatConflict,
+  formatModelPoint,
 } from "./format.js";
 
 // Mirrors DOMAIN_ACTIONS in schedule_model.py.
@@ -36,6 +37,8 @@ const ACTION_LABEL = {
   activate: "actActivate",
   none: "actNone",
 };
+// Matches MAX_STEPS in const.py.
+const MAX_STEPS = 6;
 const BRIGHTNESS_COLOR = "#F0A913";
 
 const domainOf = (entityId) => entityId.split(".")[0];
@@ -108,8 +111,10 @@ class HometableEditor extends LitElement {
     if (changed.has("model") && this.model) {
       const m = structuredClone(this.model);
       delete m.overnight;
+      delete m.step_shifts;
       m.conditions = m.conditions || [];
       m.targets = m.targets || [];
+      m.steps = m.steps || [];
       this._hasEnd = Boolean(m.end);
       // Before/after lives apart from the minutes, so "before" survives a 0.
       this._dirs = {
@@ -271,6 +276,7 @@ class HometableEditor extends LitElement {
               </div>
             </div>
             ${this._hasEnd && m.end ? html`<div class="gap">${this._renderPoint("end")}</div>` : nothing}
+            ${this._hasEnd ? this._renderSteps() : nothing}
 
             <h3 class="section-title">${t.devices}<span class="hint">${t.devicesHint}</span></h3>
             ${m.targets.map((target, index) => this._renderTarget(target, index))}
@@ -499,6 +505,9 @@ class HometableEditor extends LitElement {
         <div class="prail"></div>
         ${spans.map(([a, b]) => html`<div class="pbar" style="left:${pct(a)};width:${((b - a) / 1440) * 100}%"></div>`)}
         ${end === null ? html`<div class="pdot" style="left:${pct(start)}"></div>` : nothing}
+        ${end !== null
+          ? (m.steps || []).map((step) => html`<div class="pstep" style="left:${pct(this._pointMinutes(step.at))}"></div>`)
+          : nothing}
       </div>
       <div class="phours tnum" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>00:00</span></div>
     </div>`;
@@ -512,27 +521,101 @@ class HometableEditor extends LitElement {
       <div class="rowline thead">
         <span class="cat" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
         <span class="grow tname">${entityName(this.hass, target.entity_id)}<span class="tid">${target.entity_id}</span></span>
-        <button class="icon-btn" aria-label=${t.remove} @click=${() => this._edit((c) => c.targets.splice(index, 1))}>
+        <button
+          class="icon-btn"
+          aria-label=${t.remove}
+          @click=${() =>
+            this._edit((c) => {
+              c.targets.splice(index, 1);
+              for (const step of c.steps || []) delete step.actions[target.entity_id];
+            })}
+        >
           <ha-icon icon="mdi:close"></ha-icon>
         </button>
       </div>
       ${this._renderAction(target, index, "start")}
+      ${this._hasEnd ? (this._m.steps || []).map((_, step) => this._renderAction(target, index, { step })) : nothing}
       ${this._hasEnd ? this._renderAction(target, index, "end") : nothing}
     </div>`;
+  }
+
+  /** Steps between start and end: clock times, each with its own device actions. */
+  _renderSteps() {
+    const t = this.t;
+    const steps = this._m.steps || [];
+    return html`
+      <h3 class="section-title">${t.steps}<span class="hint">${t.stepsHint}</span></h3>
+      <div class="card rows steps">
+        ${steps.map(
+          (step, i) => html`<div class="rowline">
+            <span class="cat small" style=${catStyle("#0069D9")}><ha-icon icon="mdi:debug-step-over"></ha-icon></span>
+            <span class="grow">${t.stepN(i + 1)}</span>
+            ${step.at.type === "time"
+              ? html`<input
+                  type="time"
+                  class="tnum"
+                  aria-label=${t.stepN(i + 1)}
+                  .value=${step.at.time}
+                  @change=${(ev) => ev.target.value && this._edit((c) => (c.steps[i].at = { type: "time", time: ev.target.value }))}
+                />`
+              : html`<span class="val">${formatSun(step.at.event, step.at.offset || 0, this.L)}</span>`}
+            <button class="icon-btn" aria-label=${t.remove} @click=${() => this._edit((c) => c.steps.splice(i, 1))}>
+              <ha-icon icon="mdi:close"></ha-icon>
+            </button>
+          </div>`
+        )}
+        ${steps.length < MAX_STEPS
+          ? html`<button class="rowline addcond addstep" @click=${() => this._addStep()}>
+              <span class="cat small plus"><ha-icon icon="mdi:plus"></ha-icon></span>
+              <span class="grow">${t.addStep}</span>
+            </button>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  /** A new step halfway between the last event and the end, on the quarter hour. */
+  _addStep() {
+    const m = this._m;
+    const start = this._pointMinutes(m.start);
+    const last = m.steps.length ? this._pointMinutes(m.steps[m.steps.length - 1].at) : start;
+    const end = this._pointMinutes(m.end);
+    const span = (end - last + 1440) % 1440 || 1440;
+    const minute = (Math.round((last + span / 2) / 15) * 15) % 1440;
+    this._edit((c) => c.steps.push({ at: { type: "time", time: minutesToHHMM(minute) }, actions: {} }));
   }
 
   _renderAction(target, index, phase) {
     const t = this.t;
     const domain = domainOf(target.entity_id);
-    const action = target[phase] || { type: "none" };
-    const set = (fn) => this._edit((c) => fn(c.targets[index][phase]));
-    return html`<div class="phase ${phase}">
-      <div class="phase-title">${phase === "start" ? t.event : t.standard}</div>
-      <div class="seg wide" role="group" aria-label=${phase === "start" ? t.event : t.standard}>
+    const entityId = target.entity_id;
+    const isStep = typeof phase === "object";
+    // Start and end actions live on the target; a step's live in the step, by entity.
+    const get = (m) => (isStep ? m.steps[phase.step].actions[entityId] : m.targets[index][phase]);
+    const put = (m, value) => {
+      if (isStep) {
+        if (value.type === "none") delete m.steps[phase.step].actions[entityId];
+        else m.steps[phase.step].actions[entityId] = value;
+      } else m.targets[index][phase] = value;
+    };
+    const action = get(this._m) || { type: "none" };
+    const set = (fn) =>
+      this._edit((c) => {
+        const current = get(c);
+        if (current) fn(current);
+      });
+    const title = isStep
+      ? `${t.stepN(phase.step + 1)} · ${formatModelPoint(this._m.steps[phase.step].at, this.L)}`
+      : phase === "start"
+      ? t.event
+      : t.standard;
+    return html`<div class="phase ${isStep ? "step" : phase}">
+      <div class="phase-title">${title}</div>
+      <div class="seg wide" role="group" aria-label=${title}>
         ${(DOMAIN_ACTIONS[domain] || ["none"]).map(
           (type) => html`<button
             aria-pressed=${action.type === type}
-            @click=${() => this._edit((c) => (c.targets[index][phase] = actionFor(type, domain, this._fahrenheit)))}
+            @click=${() => this._edit((c) => put(c, actionFor(type, domain, this._fahrenheit)))}
           >
             ${t[ACTION_LABEL[type]]}
           </button>`
@@ -749,9 +832,11 @@ class HometableEditor extends LitElement {
     delete m.overnight;
     m.name = (m.name || "").trim();
     if (!m.id) delete m.id;
+    delete m.step_shifts;
     if (!this._hasEnd) {
       m.end = null;
       m.targets = m.targets.map((target) => ({ ...target, end: { type: "none" } }));
+      m.steps = [];
     }
     m.end_conditions = !!(m.end_conditions && m.end && m.conditions.length);
     return m;
@@ -764,8 +849,18 @@ class HometableEditor extends LitElement {
     if (!m.targets.length) return t.errTargets;
     if (m.end && JSON.stringify(m.end) === JSON.stringify(m.start)) return t.errSame;
     if (m.targets.every((target) => target.start.type === "none")) return t.errStartAction;
+    if ((m.steps || []).some((step) => !Object.keys(step.actions).length)) return t.errStepEmpty;
+    if (m.steps?.length && !this._stepsInOrder(m)) return t.errStepOrder;
     if (m.conditions.some((c) => "entity_id" in c && !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(c.entity_id))) return t.errEntity;
     return null;
+  }
+
+  /** Start, steps and end in order going forward from the start (sun times as today). */
+  _stepsInOrder(m) {
+    const start = this._pointMinutes(m.start);
+    const after = (p) => (this._pointMinutes(p) - start + 1440) % 1440;
+    const marks = [0, ...m.steps.map((step) => after(step.at)), after(m.end) || 1440];
+    return marks.every((v, i) => i === 0 || v > marks[i - 1]);
   }
 
   _errorText(err, deleting = false) {
@@ -773,6 +868,7 @@ class HometableEditor extends LitElement {
     if (err?.code === "ambiguous_overnight") return t.errOvernight;
     if (err?.code === "changed_elsewhere") return t.errChanged;
     if (err?.code === "sun_crosses_midnight") return t.errSunMidnight;
+    if (err?.code === "steps_order") return t.errStepOrder;
     if (err?.code === "edited_outside") return t.editedOutside;
     const status = err?.status_code;
     const message = err?.body?.message || err?.message || err?.error || (typeof err === "string" ? err : "");
@@ -1163,6 +1259,29 @@ class HometableEditor extends LitElement {
         margin-top: 2px;
         color: var(--tp-muted);
         font-size: 13px;
+      }
+      .pstep {
+        position: absolute;
+        top: 50%;
+        width: 4px;
+        height: 16px;
+        margin-left: -2px;
+        transform: translateY(-50%);
+        border-radius: 2px;
+        background: var(--tp-surface);
+        box-shadow: 0 0 0 1.5px var(--c);
+      }
+      .phase.step .phase-title {
+        color: var(--tp-accent-ink);
+      }
+      .addstep {
+        width: 100%;
+        border: none;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+        font: inherit;
+        color: var(--tp-accent-ink);
       }
       .notes {
         padding: 12px 16px;

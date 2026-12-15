@@ -9,5 +9,12 @@
     "abort": {
       "single_instance_allowed": "Hometable er allerede sat op."
     }
+  },
+  "entity": {
+    "switch": {
+      "vacation": {
+        "name": "Ferietilstand"
+      }
+    }
   }
 }

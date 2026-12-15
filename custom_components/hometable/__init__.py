@@ -7,7 +7,8 @@ from pathlib import Path
 from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
+from homeassistant.core import CoreState, Event, HomeAssistant
 
 from . import websocket
 from .const import (
@@ -20,7 +21,11 @@ from .const import (
     VERSION,
 )
 
+from .overview import async_reset_running, timed_automation_ids
+from .pause import PauseManager
+
 FRONTEND_DIR = Path(__file__).parent / "frontend"
+PLATFORMS = [Platform.SWITCH]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -34,6 +39,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         websocket.async_register(hass)
         data["registered"] = True
+
+    manager = PauseManager(
+        hass,
+        lambda: timed_automation_ids(hass),
+        lambda entity_ids: async_reset_running(hass, entity_ids),
+    )
+    await manager.async_load()
+    data["pauses"] = manager
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Pauses are checked once the automations are loaded, so a restart in the
+    # middle of a pause switches nothing back on by mistake.
+    if hass.state is CoreState.running:
+        await manager.async_reconcile()
+    else:
+
+        async def _started(_event: Event) -> None:
+            await manager.async_reconcile()
+
+        entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _started))
 
     await panel_custom.async_register_panel(
         hass,
@@ -49,6 +74,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Remove the sidebar panel."""
+    """Remove the sidebar panel, the switch and the pause timers."""
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
-    return True
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if manager := hass.data.get(DOMAIN, {}).pop("pauses", None):
+        manager.async_unload()
+    return unloaded

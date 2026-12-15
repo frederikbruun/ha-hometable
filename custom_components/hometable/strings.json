@@ -9,5 +9,12 @@
     "abort": {
       "single_instance_allowed": "Hometable is already set up."
     }
+  },
+  "entity": {
+    "switch": {
+      "vacation": {
+        "name": "Vacation mode"
+      }
+    }
   }
 }

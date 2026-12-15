@@ -329,11 +329,11 @@ v0.3.0
 8. [ ] HACS default: tjek kravene, PR fra Freds konto
 
 v0.4.0
-9. [ ] Model + roundtrip med `steps` (tests først)
-10. [ ] Editor og tidslinje for trin
-11. [ ] Pause-lager, planlægning, afstemning ved opstart, ferie-switch (tests)
-12. [ ] Pause-UI og skravering
-13. [ ] E2E, release 0.4.0
+9. [x] Model + roundtrip med `steps` (tests først)
+10. [x] Editor og tidslinje for trin
+11. [x] Pause-lager, planlægning, afstemning ved opstart, ferie-switch (tests)
+12. [x] Pause-UI og skravering
+13. [x] E2E, release 0.4.0
 
 v0.5.0
 14. [ ] `hometable/card` + kortet + kortredigering
@@ -346,3 +346,10 @@ v0.5.0
 - Konflikter: kun enheder fra domæner, der har en tilstand (lys, kontakter, klima osv.), og kun aktive automationer. Overlap tælles pr. dag over det viste vindue, og editoren tjekker den kommende uge.
 - Træk og slip: snapper til 5 min, mindst 15 min. Touch starter efter et langt tryk på 350 ms. Testet med mus og touch (CDP) i en rigtig HA.
 - Scheduler-component: læst fra `hass.data["scheduler"]["schedules"][*].schedule` (formatet tjekket mod kildekoden i v3.3.9). Det er testet i en rigtig HA med komponenten installeret. Konvertering dækker ét tidspunkt, ét tidsrum og en dag delt i to. Resten forklares, og tre eller flere tidsrum venter på "flere trin" i v0.4.
+
+## v0.4.0: bygget (15. dec. 2026)
+
+- **Trin:** model `steps: [{at, actions: {entity_id: handling}}]` med op til 6 trin. Der kræves slut, trinene skal ligge i rækkefølge mellem start og slut, og de har startens betingelser. Trin efter midnat forskydes en ugedag. Uden trin er det gemte format uændret, og roundtrip er stadig strengt. Editoren har kun klokkeslæt til trin (modellen kan også sol), og nye trin lægges midt mellem sidste hændelse og slut.
+- **Scheduler-konvertering:** programmer med flere tidsrum døgnet rundt bliver nu til start, trin og slut. Det længste tidsrum bliver standard.
+- **Pause:** `.storage/hometable` gemmer pauser og hvilke automationer Hometable selv slog fra. Afstemningen kører, når HA er startet, og ved hver grænse. Det, der blev slået til i hånden, respekteres. "Alle" følger tidsstyrede automationer, ikke dem der reagerer på hændelser, og ikke Scheduler-component (den har sin egen til/fra). Kontakten `switch.hometable_*` (Ferietilstand) er en pause uden slut.
+- Testet i en rigtig HA: pause 3 dage fra detaljearket og genoptag, ferie over datoer med banner og skravering, og ferie-kontakten.
