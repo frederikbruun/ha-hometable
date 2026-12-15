@@ -1,1 +1,3 @@
 pytest-homeassistant-custom-component==0.13.316
+# The frontend package is needed because Hometable registers a sidebar panel.
+home-assistant-frontend==20260128.6
