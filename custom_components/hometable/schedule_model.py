@@ -413,6 +413,35 @@ def to_automation(
 # ---------------------------------------------------------------------------
 
 
+def merge_orders(first: list[str], second: list[str]) -> list[str]:
+    """One order that keeps the relative order of both lists.
+
+    The start and end sequences are each the targets in model order, minus the
+    ones that do nothing in that phase, so both are subsequences of the order
+    the user chose. Merging them recovers an order that rebuilds both exactly.
+    """
+    result: list[str] = []
+    i = j = 0
+    while i < len(first) or j < len(second):
+        if i < len(first) and first[i] in result:
+            i += 1
+        elif j < len(second) and second[j] in result:
+            j += 1
+        elif i < len(first) and (j >= len(second) or first[i] not in second[j:]):
+            result.append(first[i])
+            i += 1
+        elif j < len(second) and (i >= len(first) or second[j] not in first[i:]):
+            result.append(second[j])
+            j += 1
+        else:
+            # Both heads are still ahead in the other list. For orders that came
+            # from one list they are the same entity; otherwise the strict
+            # comparison afterwards rejects the automation.
+            result.append(first[i])
+            i += 1
+    return result
+
+
 class _NotManaged(Exception):
     """The automation does not have the Hometable shape."""
 
@@ -516,10 +545,13 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
         days, extra = _split_branch(options[0], TRIGGER_ID_START)
         conditions = [_read_condition(c) for c in extra]
         targets: dict[str, dict[str, Any]] = {}
+        start_order: list[str] = []
+        end_order: list[str] = []
         for call in as_list(options[0].get("sequence")):
             entity_id, action = _read_action(call)
             _expect(entity_id not in targets)
             targets[entity_id] = {"entity_id": entity_id, "start": action, "end": {"type": "none"}}
+            start_order.append(entity_id)
 
         overnight = False
         if end is not None:
@@ -536,6 +568,7 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 )
                 _expect(target["end"] == {"type": "none"})
                 target["end"] = action
+                end_order.append(entity_id)
 
         model = validate_model(
             {
@@ -545,7 +578,7 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 "start": start,
                 "end": end,
                 "conditions": conditions,
-                "targets": list(targets.values()),
+                "targets": [targets[e] for e in merge_orders(start_order, end_order)],
             }
         )
         # Strict check: regenerate and compare so hand edits are never lost.
