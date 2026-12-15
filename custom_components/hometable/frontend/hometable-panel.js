@@ -21,6 +21,7 @@ import {
   weekdayIndex,
   SUN_COLORS,
   WEEKDAY_KEYS,
+  catStyle,
 } from "./format.js";
 import "./editor.js";
 
@@ -512,7 +513,7 @@ class HometablePanel extends LitElement {
 
     if (!(this._data?.items || []).some((item) => item.timed)) {
       return html`<div class="state-msg card">
-        <span class="cat big" style="--c:#007FF7"><ha-icon icon="mdi:calendar-clock"></ha-icon></span>
+        <span class="cat big" style=${catStyle("#0069D9")}><ha-icon icon="mdi:calendar-clock"></ha-icon></span>
         <p class="strong">${t.empty}</p>
         <p class="muted">${t.emptyHint}</p>
         <button class="btn primary" @click=${() => this._openEditor()}>${t.newSchedule}</button>
@@ -609,7 +610,7 @@ class HometablePanel extends LitElement {
         @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), (this._detailKey = item.key))}
       >
         <div class="label">
-          <span class="cat" style="--c:${color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+          <span class="cat" style=${catStyle(color)}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
           <div class="ltext">
             <div class="name">${item.name}</div>
             <div class="sub">
@@ -774,7 +775,7 @@ class HometablePanel extends LitElement {
             .map((item) => {
               const cat = categoryOf(item);
               return html`<button class="evrow ${this._enabled(item) ? "" : "off"}" @click=${() => (this._detailKey = item.key)}>
-                <span class="cat small" style="--c:${this._color(item)}"><ha-icon icon=${cat.icon}></ha-icon></span>
+                <span class="cat small" style=${catStyle(this._color(item))}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
                 <span class="evtext">
                   <span class="name">${item.name}</span>
                   <span class="muted">
@@ -812,7 +813,7 @@ class HometablePanel extends LitElement {
       <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this._closeDetail()}>
         <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
           <header class="sheet-head">
-            <span class="cat" style="--c:${color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+            <span class="cat" style=${catStyle(color)}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
             <h2 id="detail-title">${item.name}<span class="sub">${subtitle}</span></h2>
             ${item.kind === "automation" && available
               ? html`<button
@@ -868,7 +869,7 @@ class HometablePanel extends LitElement {
                     ${item.conditions.map((c) => {
                       const look = conditionLook(c);
                       return html`<div class="rowline">
-                        <span class="cat small" style="--c:${look.color}"><ha-icon icon=${look.icon}></ha-icon></span>
+                        <span class="cat small" style=${catStyle(look.color)}><ha-icon icon=${look.icon}></ha-icon></span>
                         <span class="grow">${t.onlyIfPrefix} ${formatCondition(c, this.hass, L)}</span>
                       </div>`;
                     })}
@@ -1051,7 +1052,7 @@ class HometablePanel extends LitElement {
         color: var(--tp-text);
       }
       .daychips button.today .dnum {
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .daychips button[aria-selected="true"] .dnum,
       .daychips button[aria-selected="true"] .dname {
@@ -1373,7 +1374,7 @@ class HometablePanel extends LitElement {
         color: var(--tp-text);
       }
       .whead.today span + span {
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .week-scroll {
         max-height: calc(100vh - 260px);
@@ -1566,7 +1567,7 @@ class HometablePanel extends LitElement {
         color: var(--tp-muted);
       }
       .detail .rowline .cat ha-icon {
-        color: #fff;
+        color: var(--on, #fff);
       }
       .lastrun {
         margin-top: 16px;
@@ -1681,7 +1682,7 @@ class HometablePanel extends LitElement {
           color: var(--tp-muted);
         }
         .filter-toggle[aria-expanded="true"] {
-          color: var(--tp-accent);
+          color: var(--tp-accent-ink);
         }
         .filters > select,
         .filters > .check {

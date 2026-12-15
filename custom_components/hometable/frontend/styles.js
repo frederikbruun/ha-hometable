@@ -8,16 +8,19 @@ export const tokens = css`
     --tp-bg: #f4f4fa;
     --tp-surface: #ffffff;
     --tp-text: #1c1c1c;
-    --tp-muted: #93939a;
+    --tp-muted: #6b6b75;
     --tp-line: #eaeaf1;
     --tp-track: #eaeaf1;
     --tp-field: #f4f4fa;
-    --tp-accent: #007ff7;
+    /* Fill behind white text (5.2:1), and accent used as text on the surface. */
+    --tp-accent: #0069d9;
+    --tp-accent-ink: #0069d9;
     --tp-on: #3fc400;
     --tp-sunrise: #ff8400;
     --tp-sunset: #7500fb;
     --tp-now: #93939a;
-    --tp-error: #e5484d;
+    --tp-error: #b42318;
+    --tp-danger-fill: #c62828;
     --tp-night: rgba(40, 40, 80, 0.05);
     --tp-shadow: 0 1px 2px rgba(20, 20, 50, 0.04), 0 4px 18px rgba(20, 20, 50, 0.07);
     --tp-radius: 14px;
@@ -34,6 +37,8 @@ export const tokens = css`
     --tp-track: color-mix(in srgb, var(--tp-text) 14%, transparent);
     --tp-field: color-mix(in srgb, var(--tp-text) 7%, transparent);
     --tp-now: color-mix(in srgb, var(--tp-text) 55%, transparent);
+    --tp-accent-ink: #5aa9ff;
+    --tp-error: #ff8a80;
     --tp-night: rgba(0, 0, 0, 0.22);
     --tp-shadow: none;
   }
@@ -84,6 +89,14 @@ export const tokens = css`
     color: var(--tp-error);
     background: color-mix(in srgb, var(--tp-error) 10%, transparent);
   }
+  /* The final, irreversible step. */
+  .btn.danger.solid {
+    color: #fff;
+    background: var(--tp-danger-fill);
+  }
+  .btn.danger.solid:hover {
+    background: color-mix(in srgb, #000 12%, var(--tp-danger-fill));
+  }
   .btn[disabled] {
     opacity: 0.55;
     cursor: default;
@@ -114,7 +127,8 @@ export const tokens = css`
     height: 40px;
     border-radius: 50%;
     background: var(--c);
-    color: #fff;
+    /* Set by catStyle(): white or near-black, whichever reads better on --c. */
+    color: var(--on, #fff);
   }
   .cat ha-icon {
     --mdc-icon-size: 22px;
