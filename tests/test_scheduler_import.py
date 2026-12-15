@@ -99,16 +99,35 @@ def test_approximations_are_reported_but_still_convert():
     [
         (_schedule([_slot("07:00", actions=[ON])], start_date="2026-12-01"), "dates"),
         (_schedule([_slot("07:00", actions=[ON])], repeat_type="single"), "repeat"),
-        (_schedule([_slot("07:00", "08:00", [ON]), _slot("08:00", "09:00", [OFF]), _slot("09:00", "07:00", [ON])]), "slots"),
+        (_schedule([_slot("07:00", "08:00", [ON]), _slot("08:30", "09:00", [OFF]), _slot("09:00", "07:00", [ON])]), "slots"),
         (_schedule([_slot("07:00", actions=[{"service": "notify.mobile", "entity_id": None, "service_data": {}}])]), "action"),
         (_schedule([_slot("07:00", actions=[{"service": "light.turn_on", "entity_id": "light.a", "service_data": {"effect": "x"}}])]), "action"),
         (_schedule([_slot("07:00", actions=[ON], conditions=[{"entity_id": "sensor.t", "attribute": None, "value": "5", "match_type": "not"}])]), "condition"),
         (_schedule([_slot("07:00", actions=[])]), "no_actions"),
         (_schedule([]), "no_slots"),
     ],
-    ids=["dates", "single", "three-slots", "notify", "extra-data", "not-condition", "no-actions", "no-slots"],
+    ids=["dates", "single", "gap-between-slots", "notify", "extra-data", "not-condition", "no-actions", "no-slots"],
 )
 def test_what_cannot_be_converted(schedule, code):
     result = convert(schedule)
     assert result["model"] is None
     assert code in {p["code"] for p in result["problems"] if not p.get("info")}
+
+
+def test_heating_programme_becomes_steps():
+    def temp(value):
+        return {"service": "climate.set_temperature", "entity_id": "climate.stue", "service_data": {"temperature": value}}
+
+    slots = [_slot("16:00", "07:00", [temp(21)]), _slot("07:00", "08:00", [temp(22)]), _slot("08:00", "16:00", [temp(18)])]
+    result = convert(_schedule(slots))
+    assert result["problems"] == []
+    model = validate_model(result["model"])
+    # The longest slot (16-07) is the default; the day starts with the slot after it.
+    assert (model["start"]["time"], model["end"]["time"]) == ("07:00", "16:00")
+    assert model["targets"] == [
+        {"entity_id": "climate.stue", "start": {"type": "temperature", "temperature": 22.0},
+         "end": {"type": "temperature", "temperature": 21.0}}
+    ]
+    assert model["steps"] == [
+        {"at": {"type": "time", "time": "08:00"}, "actions": {"climate.stue": {"type": "temperature", "temperature": 18.0}}}
+    ]
