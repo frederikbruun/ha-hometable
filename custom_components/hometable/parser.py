@@ -358,7 +358,7 @@ def describe_condition(condition: Any) -> dict[str, Any]:
     entity_ids = _entity_ids(condition.get("entity_id"))
     if entity_ids:
         data["entity_ids"] = entity_ids[:5]
-    for key in ("state", "above", "below", "zone", "after", "before"):
+    for key in ("state", "above", "below", "zone", "after", "before", "after_offset", "before_offset"):
         value = condition.get(key)
         if isinstance(value, (str, int, float)) and not isinstance(value, bool):
             data[key] = value

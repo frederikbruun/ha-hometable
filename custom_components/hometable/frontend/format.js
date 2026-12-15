@@ -29,6 +29,32 @@ export function formatSun(event, offsetMin, L) {
   return `${amount} ${offset < 0 ? L.t.before : L.t.after} ${sunWord(event, L)}`;
 }
 
+/** "-01:00:00", "00:30" or seconds -> minutes. */
+function offsetToMinutes(value) {
+  if (typeof value === "number") return Math.round(value / 60);
+  if (typeof value !== "string") return 0;
+  const match = /^(-)?(\d+):(\d+)(?::(\d+))?$/.exec(value.trim());
+  if (!match) return 0;
+  const minutes = Number(match[2]) * 60 + Number(match[3]) + Math.round(Number(match[4] || 0) / 60);
+  return match[1] ? -minutes : minutes;
+}
+
+function sunCondition(cond, L) {
+  const da = L.lang === "da";
+  const point = (event, offset) => {
+    const minutes = offsetToMinutes(offset);
+    if (!minutes) return sunWord(event, L);
+    const mins = Math.abs(minutes);
+    const amount = mins % 60 === 0 ? `${mins / 60} ${da ? "t" : "h"}` : `${mins} min`;
+    return `${sunWord(event, L)} ${minutes < 0 ? "−" : "+"} ${amount}`;
+  };
+  const parts = [];
+  if (cond.after) parts.push(`${da ? "efter" : "after"} ${point(cond.after, cond.after_offset)}`);
+  if (cond.before) parts.push(`${da ? "før" : "before"} ${point(cond.before, cond.before_offset)}`);
+  if (!parts.length) return da ? "solen står rigtigt" : "the sun is in position";
+  return `${da ? "det er" : "it is"} ${parts.join(da ? " og " : " and ")}`;
+}
+
 export function formatPoint(point, hass, L) {
   if (!point) return "";
   if (point.kind === "fixed") return L.lang === "da" ? `Kl. ${point.at}` : `At ${point.at}`;
@@ -45,7 +71,8 @@ export function formatPoint(point, hass, L) {
 function patternText(pattern, L) {
   const { hours, minutes, seconds } = pattern;
   const da = L.lang === "da";
-  const every = (n, unitDa, unitEn) => (da ? `Hver ${n}. ${unitDa}` : `Every ${n} ${unitEn}`);
+  // Danish: "hvert" for the neuter minut/sekund, "hver" for the common-gender time.
+  const every = (n, unitDa, unitEn) => (da ? `Hvert ${n}. ${unitDa}` : `Every ${n} ${unitEn}`);
   if (typeof seconds === "string" && seconds.startsWith("/")) return every(seconds.slice(1), "sekund", "seconds");
   if (typeof minutes === "string" && minutes.startsWith("/") && hours === "*") return every(minutes.slice(1), "minut", "minutes");
   if (typeof hours === "string" && hours.startsWith("/") && Number.isInteger(minutes)) {
@@ -108,7 +135,7 @@ export function formatCondition(cond, hass, L) {
     case "zone":
       return da ? `${name} er i ${entityName(hass, cond.zone)}` : `${name} is in ${entityName(hass, cond.zone)}`;
     case "sun":
-      return da ? "solen står rigtigt" : "the sun is in position";
+      return sunCondition(cond, L);
     case "template":
       return da ? "en skabelon er sand" : "a template is true";
     case "or":

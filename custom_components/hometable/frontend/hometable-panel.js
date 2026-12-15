@@ -107,7 +107,7 @@ class HometablePanel extends LitElement {
       if (ev.key !== "Escape") return;
       if (this._editor) {
         const editor = this.renderRoot.querySelector("hometable-editor");
-        if (editor) editor.requestClose();
+        if (editor) editor.requestClose({ escape: true });
         else this._editor = null;
       } else if (this._detailKey) this._closeDetail();
     };
@@ -153,9 +153,34 @@ class HometablePanel extends LitElement {
         this._fetch();
       }
     }
+    // Remember what had focus when a sheet opens, to give it back on close.
+    const opening =
+      (changed.has("_detailKey") && this._detailKey && !changed.get("_detailKey")) ||
+      (changed.has("_editor") && this._editor && !changed.get("_editor"));
+    if (opening && !this._returnFocus) this._returnFocus = this.shadowRoot?.activeElement || null;
   }
 
-  updated() {
+  updated(changed) {
+    this._moveFocus(changed);
+    this._scrollWeek();
+  }
+
+  async _moveFocus(changed) {
+    if (!changed.has("_detailKey") && !changed.has("_editor")) return;
+    if (this._editor && changed.has("_editor") && !changed.get("_editor")) {
+      const editor = this.renderRoot.querySelector("hometable-editor");
+      await editor?.updateComplete;
+      editor?.renderRoot.querySelector('[role="dialog"]')?.focus();
+    } else if (this._detailKey && changed.has("_detailKey")) {
+      this.renderRoot.querySelector('[role="dialog"]')?.focus();
+    } else if (!this._detailKey && !this._editor) {
+      const target = this._returnFocus;
+      this._returnFocus = null;
+      if (target?.isConnected) target.focus();
+    }
+  }
+
+  _scrollWeek() {
     if (this._view !== "week") {
       this._weekScrolled = false;
       return;
@@ -372,7 +397,7 @@ class HometablePanel extends LitElement {
             </button>`
           )}
         </div>
-        <button class="btn primary new" @click=${() => this._openEditor()}>
+        <button class="btn primary new" aria-label=${t.newSchedule} @click=${() => this._openEditor()}>
           <ha-icon icon="mdi:plus"></ha-icon><span>${t.newSchedule}</span>
         </button>
       </div>
@@ -422,7 +447,7 @@ class HometablePanel extends LitElement {
     }
     return html`<button
       class="icon-btn"
-      aria-label="Menu"
+      aria-label=${this._t.menu}
       @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}
     >
       <ha-icon icon="mdi:menu"></ha-icon>
@@ -478,7 +503,7 @@ class HometablePanel extends LitElement {
           </label>
           <button
             class="icon-btn filter-toggle"
-            aria-label=${t.allAreas}
+            aria-label=${t.filters}
             aria-expanded=${Boolean(this._filtersOpen)}
             @click=${() => (this._filtersOpen = !this._filtersOpen)}
           >
@@ -614,12 +639,16 @@ class HometablePanel extends LitElement {
     const enabled = this._enabled(item);
     const cat = categoryOf(item);
     const color = this._color(item);
+    const summary = occ.length ? this._summary(item, occ) : t.notToday;
+    const label = [item.name, !enabled ? t.disabled : null, item.conditional ? t.onlyIf : null, summary]
+      .filter(Boolean)
+      .join(", ");
     return html`
       <div
         class="row item ${enabled ? "" : "off"} ${occ.length ? "" : "idle"}"
         role="button"
         tabindex="0"
-        aria-label=${item.name}
+        aria-label=${label}
         @click=${() => (this._detailKey = item.key)}
         @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), (this._detailKey = item.key))}
       >
@@ -630,7 +659,7 @@ class HometablePanel extends LitElement {
             <div class="sub">
               ${!enabled ? html`<span class="badge">${t.disabled}</span>` : nothing}
               ${item.conditional ? html`<ha-icon class="cond" icon="mdi:filter-variant" title=${t.onlyIf}></ha-icon>` : nothing}
-              <span class="tnum">${occ.length ? this._summary(item, occ) : t.notToday}</span>
+              <span class="tnum">${summary}</span>
             </div>
           </div>
         </div>
@@ -900,7 +929,7 @@ class HometablePanel extends LitElement {
     const endTargets = item.model?.end ? item.model.targets.filter((target) => target.end.type !== "none") : [];
     return html`
       <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this._closeDetail()}>
-        <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+        <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1">
           <header class="sheet-head">
             <span class="cat" style=${catStyle(color)}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
             <h2 id="detail-title">${item.name}<span class="sub">${subtitle}</span></h2>

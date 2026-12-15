@@ -7,6 +7,7 @@ import yaml
 
 from custom_components.hometable.parser import (
     ALL_DAYS,
+    describe_condition,
     parse_automation,
     parse_offset,
     parse_time,
@@ -336,3 +337,15 @@ def test_other_conditions_in_actions_mark_conditional():
         parsed = p(f"triggers: [{{trigger: time, at: '07:00', id: a}}]\nactions: {actions}")
         assert parsed.conditional, actions
         assert {"type": "in_actions"} in parsed.conditions
+
+
+def test_sun_condition_keeps_offsets():
+    described = describe_condition(
+        {"condition": "sun", "after": "sunrise", "after_offset": "00:30:00", "before": "sunset"}
+    )
+    assert described == {
+        "type": "sun",
+        "after": "sunrise",
+        "after_offset": "00:30:00",
+        "before": "sunset",
+    }

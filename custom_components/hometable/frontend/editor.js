@@ -151,9 +151,14 @@ class HometableEditor extends LitElement {
   }
 
   /** Close, but ask first if there are unsaved changes. Used by X, Cancel, the scrim and Escape. */
-  requestClose() {
+  requestClose({ escape = false } = {}) {
     if (this._saving) return;
-    if (this._confirmDiscard || !this.dirty) {
+    if (this._confirmDiscard) {
+      // Only the explicit button discards; Escape on the prompt means "keep editing".
+      if (escape) this._confirmDiscard = false;
+      return;
+    }
+    if (!this.dirty) {
       this._close();
       return;
     }
@@ -171,7 +176,7 @@ class HometableEditor extends LitElement {
     const m = this._m;
     return html`
       <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this.requestClose()}>
-        <section class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="ed-title">
+        <section class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="ed-title" tabindex="-1">
           <header class="sheet-head">
             <h2 id="ed-title">${m.id ? t.editorEdit : t.editorNew}</h2>
             <button class="icon-btn" aria-label=${t.close} @click=${() => this.requestClose()}>
