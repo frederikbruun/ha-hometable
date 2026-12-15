@@ -99,9 +99,9 @@ class HometablePanel extends LitElement {
       if (ev.key !== "Escape") return;
       if (this._editor) {
         const editor = this.renderRoot.querySelector("hometable-editor");
-        if (editor?.dirty) this._showToast(this._t.unsaved);
+        if (editor) editor.requestClose();
         else this._editor = null;
-      } else if (this._detailKey) this._detailKey = null;
+      } else if (this._detailKey) this._closeDetail();
     };
     window.addEventListener("keydown", this._onKey);
     if (this.hass) this._subscribe();
