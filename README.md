@@ -27,6 +27,8 @@
 - **Pause and vacation.** Pause one automation for a few days, or every timed automation for a range of dates. Hometable switches them off and turns exactly those back on afterwards, also across restarts. A *Vacation mode* switch does the same until you turn it off, so you can use it on dashboards and in automations. Running schedules can be set to their default state first, so nothing stays on all vacation.
 - **Scheduler-component.** Schedules from [nielsfaber's Scheduler](https://github.com/nielsfaber/scheduler-component) are shown on the timeline, and you can convert them to Hometable schedules, including programmes with several slots, which become steps. Hometable explains what it can't carry over, and offers to turn the old schedule off.
 - **Homey-style schedule editor.** You pick days, a start and an optional end (clock time or sun ± minutes), and one or more devices. Each device gets one action for during the schedule and one for the default state: brightness, color, cover position, temperature, scenes or scripts. Conditions such as "only if someone is home" are optional. They decide whether the schedule starts, and you can choose to check them at the end too. You can also tap the timeline to start a schedule at that time.
+- **Dashboard card.** Add *Hometable* from any dashboard (Edit dashboard → Add card). It shows how far into the day you are, what is running, and what happens next with a countdown, for every user, admin or not. By default people who aren't admins see only names and times; under *Settings* in the panel an admin can let the card show what each event does.
+- **Planned and ran.** For today and earlier days, every planned time on the timeline gets a dot from the logbook: green when the automation ran, hollow red when it didn't. The details list the day's times and link to the automation's traces.
 - **Danish and English**, following Home Assistant's language. Light and dark theme. Works on phones.
 
 ### How schedules are stored
@@ -41,9 +43,9 @@ If you change, switch off or delete a schedule while it is running, its end woul
 |---|---|---|---|
 | ![Phone](docs/day-mobile.png) | ![Week on a phone](docs/week-mobile.png) | ![Details](docs/detail-mobile.png) | ![Editor](docs/editor-mobile.png) |
 
-| Steps | Pause and vacation |
-|---|---|
-| ![A schedule with a step](docs/steps-mobile.png) | ![Pause and vacation](docs/pause-mobile.png) |
+| Steps | Pause and vacation | Dashboard card | Planned and ran |
+|---|---|---|---|
+| ![A schedule with a step](docs/steps-mobile.png) | ![Pause and vacation](docs/pause-mobile.png) | ![The dashboard card](docs/card-mobile.png) | ![Planned and ran](docs/runs-mobile.png) |
 
 ## Installation
 
@@ -55,7 +57,7 @@ If you change, switch off or delete a schedule while it is running, its end woul
 
 **Manual:** copy `custom_components/hometable` into `config/custom_components/`, restart and add the integration.
 
-Hometable requires an admin user, because it reads and writes automations. It needs Home Assistant 2024.10 or newer.
+The panel requires an admin user, because it reads and writes automations; the dashboard card works for everyone. Hometable needs Home Assistant 2024.10 or newer (2026.3 or newer to show its icon). *Planned and ran* needs the recorder and logbook, which are on by default.
 
 ## Development
 
@@ -86,6 +88,8 @@ Hometable is not affiliated with Homey or Athom.
 - **Forstår** tid, sol med forskydning, `input_datetime`, `time_pattern`, ugedage, tidsvinduer og planlægger-hjælpere.
 - **Detaljer i klart sprog:** hvad enhederne gør under tidsplanen, den standardtilstand de vender tilbage til, betingelser, sidst kørt og til/fra-knap.
 - **Editor i Homey-stil:** vælg dage, start og slut (klokkeslæt eller sol ± minutter) og enheder. Hver enhed får en handling under tidsplanen og en til standardtilstanden. Betingelser afgør, om tidsplanen starter, og du kan vælge, at de også skal tjekkes ved slut.
+- **Dashboard-kort:** tilføj *Hometable* fra et dashboard. Det viser, hvor langt dagen er, hvad der kører, og hvad der sker om lidt, for alle brugere. Som standard ser brugere, der ikke er admin, kun navne og tidspunkter; under *Indstillinger* i panelet kan en admin vælge, at de også ser, hvad der sker.
+- **Planlagt og kørt:** for i dag og tidligere dage viser tidslinjen ud fra logbogen, om hvert planlagt tidspunkt blev kørt, og detaljerne linker til automationens forløb.
 - Dansk og engelsk efter sproget i Home Assistant. Lyst og mørkt tema, og det virker på mobil.
 
 En tidsplan, du laver i Hometable, gemmes som en **helt almindelig automation** (id `hometable_…`). Den virker derfor også uden integrationen. Hometable retter aldrig i automationer, du selv har skrevet. De åbnes i Home Assistants editor i stedet. Er en tidsplan blevet ændret et andet sted, efter du åbnede den, gemmer Hometable ikke ovenpå.
