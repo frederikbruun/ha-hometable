@@ -1,4 +1,4 @@
-"""Websocket commands used by the Tidsplan panel. All are admin only."""
+"""Websocket commands used by the Hometable panel. All are admin only."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def async_register(hass: HomeAssistant) -> None:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "tidsplan/overview",
+        vol.Required("type"): "hometable/overview",
         vol.Optional("start"): cv.date,
         vol.Optional("days", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_DAYS)),
     }
@@ -68,7 +68,7 @@ def _humanize(err: vol.Invalid) -> str:
 
 @websocket_api.websocket_command(
     {
-        vol.Required("type"): "tidsplan/build",
+        vol.Required("type"): "hometable/build",
         vol.Required("model"): dict,
     }
 )
@@ -96,7 +96,7 @@ def ws_build(
             connection.send_error(
                 msg["id"],
                 "edited_outside",
-                "This automation was changed outside Tidsplan. Edit it in Home Assistant's editor.",
+                "This automation was changed outside Hometable. Edit it in Home Assistant's editor.",
             )
             return
     else:

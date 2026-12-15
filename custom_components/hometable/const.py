@@ -1,0 +1,35 @@
+"""Constants for the Hometable integration."""
+
+from __future__ import annotations
+
+from typing import Final
+
+DOMAIN: Final = "hometable"
+VERSION: Final = "0.2.0"
+
+PANEL_URL_PATH: Final = "hometable"
+PANEL_COMPONENT_NAME: Final = "hometable-panel"
+PANEL_ICON: Final = "mdi:calendar-clock"
+PANEL_TITLE: Final = "Hometable"
+STATIC_URL: Final = "/hometable_static"
+
+# Automations created by the Hometable editor use this id prefix and description.
+MANAGED_ID_PREFIX: Final = "hometable_"
+MANAGED_DESCRIPTION: Final = "Hometable"
+TRIGGER_ID_START: Final = "hometable_start"
+TRIGGER_ID_END: Final = "hometable_end"
+
+WEEKDAYS: Final = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+SCHEDULE_WEEKDAYS: Final = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+MAX_DAYS: Final = 14
+# A time_pattern that fires more often than this per day is drawn as a band.
+MAX_DOTS_PER_DAY: Final = 48

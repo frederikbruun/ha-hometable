@@ -1,4 +1,4 @@
-"""Tidsplan: a Homey-style timeline of automations and schedules."""
+"""Hometable: a Homey-style timeline of automations and schedules."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         webcomponent_name=PANEL_COMPONENT_NAME,
         sidebar_title=PANEL_TITLE,
         sidebar_icon=PANEL_ICON,
-        module_url=f"{STATIC_URL}/tidsplan-panel.js?v={VERSION}",
+        module_url=f"{STATIC_URL}/hometable-panel.js?v={VERSION}",
         require_admin=True,
         config={},
     )

@@ -1,4 +1,4 @@
-"""Config flow for Tidsplan: a single instance with no options."""
+"""Config flow for Hometable: a single instance with no options."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from .const import DOMAIN, PANEL_TITLE
 
 
-class TidsplanConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle the setup of Tidsplan."""
+class HometableConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle the setup of Hometable."""
 
     VERSION = 1
 

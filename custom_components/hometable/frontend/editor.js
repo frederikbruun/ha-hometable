@@ -1,4 +1,4 @@
-// Homey-style schedule editor. Saves through the backend's tidsplan/build
+// Homey-style schedule editor. Saves through the backend's hometable/build
 // command and Home Assistant's own automation config API.
 import { LitElement, html, css, nothing } from "./lit.js";
 import { tokens, daylight, sheet } from "./styles.js";
@@ -77,7 +77,7 @@ const CONDITION_LOOK = {
   above: { color: "#FB8A3F", icon: "mdi:thermometer-high" },
 };
 
-class TidsplanEditor extends LitElement {
+class HometableEditor extends LitElement {
   static properties = {
     hass: { attribute: false },
     L: { attribute: false },
@@ -696,7 +696,7 @@ class TidsplanEditor extends LitElement {
     this._saving = true;
     this._error = undefined;
     try {
-      const { id, config } = await this.hass.callWS({ type: "tidsplan/build", model: payload });
+      const { id, config } = await this.hass.callWS({ type: "hometable/build", model: payload });
       await this.hass.callApi("POST", `config/automation/config/${id}`, config);
       this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id } }));
     } catch (err) {
@@ -1020,6 +1020,6 @@ class TidsplanEditor extends LitElement {
   ];
 }
 
-if (!customElements.get("tidsplan-editor")) {
-  customElements.define("tidsplan-editor", TidsplanEditor);
+if (!customElements.get("hometable-editor")) {
+  customElements.define("hometable-editor", HometableEditor);
 }

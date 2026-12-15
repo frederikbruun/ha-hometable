@@ -2,13 +2,13 @@
 
 from datetime import date, datetime, time, timedelta
 
-from custom_components.tidsplan.occurrences import (
+from custom_components.hometable.occurrences import (
     Resolvers,
     expand_rules,
     expand_schedule_helper,
     pattern_occurrences,
 )
-from custom_components.tidsplan.parser import Pattern, TimePoint, TimeRule, TimeWindow
+from custom_components.hometable.parser import Pattern, TimePoint, TimeRule, TimeWindow
 
 MONDAY = date(2026, 12, 14)
 SCHEDULE_KEYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")

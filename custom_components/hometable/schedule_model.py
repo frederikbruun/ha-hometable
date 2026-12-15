@@ -1,6 +1,6 @@
 """The Homey-style schedule model and its mapping to a Home Assistant automation.
 
-A schedule created in the Tidsplan editor is stored as a normal automation
+A schedule created in the Hometable editor is stored as a normal automation
 with a fixed shape, so it keeps working without this integration and can be
 inspected in Home Assistant's own editor. ``to_automation`` builds that shape
 and ``from_automation`` reads it back. If someone has edited the automation so
@@ -50,7 +50,7 @@ SUPPORTED_DOMAINS = tuple(DOMAIN_ACTIONS)
 # sun times are available.
 FALLBACK_SUN_MINUTES = {"sunrise": 6 * 60, "sunset": 18 * 60}
 
-# Keys Tidsplan writes. Anything else means the automation was edited by hand.
+# Keys Hometable writes. Anything else means the automation was edited by hand.
 _MANAGED_KEYS = {
     "id", "alias", "description", "mode",
     "triggers", "trigger", "conditions", "condition", "actions", "action",
@@ -224,12 +224,12 @@ def validate_model(model: Any) -> dict[str, Any]:
 
 
 def new_id() -> str:
-    """Return a fresh automation id for a Tidsplan schedule."""
+    """Return a fresh automation id for a Hometable schedule."""
     return f"{MANAGED_ID_PREFIX}{secrets.token_hex(6)}"
 
 
 def is_managed_id(automation_id: Any) -> bool:
-    """True if the id looks like one Tidsplan created."""
+    """True if the id looks like one Hometable created."""
     return isinstance(automation_id, str) and bool(ID_RE.match(automation_id))
 
 
@@ -414,7 +414,7 @@ def to_automation(
 
 
 class _NotManaged(Exception):
-    """The automation does not have the Tidsplan shape."""
+    """The automation does not have the Hometable shape."""
 
 
 def _expect(condition: bool) -> None:
@@ -497,7 +497,7 @@ def _split_branch(option: dict[str, Any], trigger_id: str) -> tuple[list[str], l
 
 
 def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Read a Tidsplan model back from an automation, or None if not possible."""
+    """Read a Hometable model back from an automation, or None if not possible."""
     if not isinstance(config, dict) or not is_managed_id(config.get("id")):
         return None
     if not set(config) <= _MANAGED_KEYS:

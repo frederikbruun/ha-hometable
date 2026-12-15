@@ -5,7 +5,7 @@ from datetime import time, timedelta
 import pytest
 import yaml
 
-from custom_components.tidsplan.parser import (
+from custom_components.hometable.parser import (
     ALL_DAYS,
     parse_automation,
     parse_offset,

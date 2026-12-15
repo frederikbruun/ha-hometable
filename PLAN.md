@@ -1,4 +1,6 @@
-# Tidsplan – Homey-style schedule view for Home Assistant
+# Hometable (tidligere Tidsplan) – Homey-style schedule view for Home Assistant
+
+> Omdøbt til **Hometable** den 15. dec. 2026, så projektet kan bruges internationalt. Domænet er `hometable`, repoet hedder `ha-hometable`, og nye tidsplaner får id-præfikset `hometable_`.
 
 ## Mål
 

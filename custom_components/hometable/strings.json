@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hometable",
+        "description": "Adds a Hometable panel to the sidebar: a day and week timeline of your automations and schedules, with a schedule editor."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Hometable is already set up."
+    }
+  }
+}
