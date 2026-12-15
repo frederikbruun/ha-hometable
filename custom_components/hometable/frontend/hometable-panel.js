@@ -36,7 +36,7 @@ const DAY_MIN = 1440;
 const SNAP_MIN = 5;
 const MIN_DRAG_MIN = 15;
 const LONG_PRESS_MS = 350;
-const OFF_COLOR = "#C0BDB9";
+const OFF_COLOR = "#BBBEC1";
 // Below this width the week is shown as a day-by-day list instead of a grid.
 const COMPACT_QUERY = "(max-width: 720px)";
 
@@ -1339,7 +1339,7 @@ class HometablePanel extends LitElement {
                       (c) => html`<div class="rowline clickable" role="button" tabindex="0"
                         @click=${() => (this._detailKey = c.key)}
                         @keydown=${(ev) => ev.key === "Enter" && (this._detailKey = c.key)}>
-                        <span class="cat small" style=${catStyle(COLORS.amber)}><ha-icon icon="mdi:alert"></ha-icon></span>
+                        <span class="cat small" style=${catStyle(COLORS.yellow)}><ha-icon icon="mdi:alert"></ha-icon></span>
                         <span class="grow">${formatConflict(c, this.hass, L)}</span>
                         <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
                       </div>`
@@ -2475,7 +2475,7 @@ class HometablePanel extends LitElement {
         margin: 16px 0 0;
         padding: 12px 14px;
         border-radius: 12px;
-        background: color-mix(in srgb, #b88c55 16%, var(--tp-surface));
+        background: color-mix(in srgb, #e3c067 20%, var(--tp-surface));
         font-size: 14px;
       }
 

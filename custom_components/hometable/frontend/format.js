@@ -316,9 +316,9 @@ export function formatRelative(iso, L) {
 
 // One palette for the whole frontend: muted, dusty tones at the same lightness and
 // saturation (picked in OKLCH), so categories read as one calm family. Each fill
-// keeps 3:1 against a white icon.
+// keeps 3:1 against a white icon, except the yellow, which gets a dark one.
 export const COLORS = {
-  amber: "#B88C55",
+  yellow: "#E3C067",
   orange: "#C0806C",
   rose: "#B87F94",
   violet: "#9D87B8",
@@ -329,7 +329,7 @@ export const COLORS = {
   green: "#7C9D74",
   slate: "#76818F",
   slateDark: "#ABB9CB",
-  gray: "#8F8B87",
+  gray: "#898D91",
   // Fill behind white text (5.3:1), also used for selection and links.
   accent: "#506B9D",
   sunrise: "#C38148",
@@ -338,7 +338,7 @@ export const COLORS = {
 
 // Device categories with the colors and round icons used on the timeline.
 export const CATEGORIES = {
-  light: { color: COLORS.amber, icon: "mdi:lightbulb", da: "Lys", en: "Light" },
+  light: { color: COLORS.yellow, icon: "mdi:lightbulb", da: "Lys", en: "Light" },
   climate: { color: COLORS.orange, icon: "mdi:thermometer", da: "Klima", en: "Climate" },
   cover: { color: COLORS.teal, icon: "mdi:blinds-horizontal", da: "Vinduesafdækning", en: "Window covering" },
   fan: { color: COLORS.cyan, icon: "mdi:fan", da: "Ventilator", en: "Fan" },
@@ -363,17 +363,28 @@ function luminance(hex) {
 
 const DARK_INK = "#1C1C1C";
 
+/** ``hex`` mixed 72% toward near-black: a deep shade of the same hue. */
+function deepShade(hex) {
+  const value = hex.replace("#", "");
+  const ink = DARK_INK.replace("#", "");
+  const parts = [0, 2, 4].map((i) => {
+    const mixed = parseInt(value.slice(i, i + 2), 16) * 0.28 + parseInt(ink.slice(i, i + 2), 16) * 0.72;
+    return Math.round(mixed).toString(16).padStart(2, "0");
+  });
+  return `#${parts.join("")}`;
+}
+
 /**
  * Glyph color for an icon on ``hex``: white when it reaches the 3:1 that WCAG asks
- * of icons, so the badges look alike, otherwise whichever of white and near-black
- * reads better (light yellows).
+ * of icons, so the badges look alike. On light fills such as the yellow, a deep
+ * shade of the same hue, which reads better than black.
  */
 export function onColor(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return "#fff";
   const bg = luminance(hex);
   const white = 1.05 / (bg + 0.05);
   const dark = (bg + 0.05) / (luminance(DARK_INK) + 0.05);
-  return white >= 3 || white >= dark ? "#fff" : DARK_INK;
+  return white >= 3 || white >= dark ? "#fff" : deepShade(hex);
 }
 
 /** Inline style for a .cat badge: its fill and a readable glyph color. */

@@ -6,19 +6,13 @@
     </linearGradient>
   </defs>
   <rect width="256" height="256" rx="58" fill="url(#bg)"/>
-  <!-- 24-hour dial: midnight at the top, clockwise. Circumference 2*pi*78 = 490.1. -->
-  <circle cx="128" cy="128" r="78" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="28"/>
-  <g fill="none" stroke-width="28" transform="rotate(-90 128 128)">
-    <!-- 06:30-09:40, 10:00-12:00 and 19:00-23:00 -->
-    <circle cx="128" cy="128" r="78" stroke="#F0CA9B" stroke-dasharray="63.7 490.1" stroke-dashoffset="-132.3"/>
-    <circle cx="128" cy="128" r="78" stroke="#ADDEC7" stroke-dasharray="39.2 490.1" stroke-dashoffset="-205.8"/>
-    <circle cx="128" cy="128" r="78" stroke="#D3C6ED" stroke-dasharray="83.3 490.1" stroke-dashoffset="-387.2"/>
-  </g>
-  <!-- Quarter ticks (00, 06, 12, 18) and the hand at the current time (about 15:30). -->
-  <g stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="7" stroke-linecap="round">
-    <line x1="128" y1="72" x2="128" y2="82"/><line x1="184" y1="128" x2="174" y2="128"/>
-    <line x1="128" y1="184" x2="128" y2="174"/><line x1="72" y1="128" x2="82" y2="128"/>
-  </g>
-  <line x1="128" y1="128" x2="95" y2="153" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
-  <circle cx="128" cy="128" r="12" fill="#FFFFFF"/>
+  <!-- House: roof and walls in one rounded shape -->
+  <path d="M128 40 L216 112 Q222 117 216 120 L204 120 L204 200 Q204 214 190 214 L66 214 Q52 214 52 200 L52 120 L40 120 Q34 117 40 112 Z"
+        fill="#FFFFFF" stroke="#FFFFFF" stroke-width="10" stroke-linejoin="round"/>
+  <!-- Timetable: two tracks with blocks, and the now marker -->
+  <rect x="72" y="132" width="112" height="24" rx="12" fill="#E5E8EB"/>
+  <rect x="72" y="132" width="66" height="24" rx="12" fill="#E3C067"/>
+  <rect x="72" y="170" width="112" height="24" rx="12" fill="#E5E8EB"/>
+  <rect x="114" y="170" width="70" height="24" rx="12" fill="#9D87B8"/>
+  <rect x="148" y="122" width="8" height="82" rx="4" fill="#34405A"/>
 </svg>

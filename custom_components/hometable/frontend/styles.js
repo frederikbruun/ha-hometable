@@ -1,17 +1,17 @@
 import { css } from "./lit.js";
 
 // Shared tokens. Light mode uses the Homey Schedules layout with muted colors: a
-// warm grey page, white rounded cards, thin grey tracks and a dusty blue accent.
+// light grey page, white rounded cards, thin grey tracks and a dusty blue accent.
 // Dark mode follows Home Assistant's theme variables.
 export const tokens = css`
   :host {
-    --tp-bg: #efedec;
+    --tp-bg: #f4f6f8;
     --tp-surface: #ffffff;
     --tp-text: #24272a;
     --tp-muted: #66696f;
-    --tp-line: #e6e3e0;
-    --tp-track: #e6e3e0;
-    --tp-field: #f4f2f0;
+    --tp-line: #e5e8eb;
+    --tp-track: #e5e8eb;
+    --tp-field: #f5f7f9;
     /* Fill behind white text (5.3:1), and accent used as text on the surface. */
     --tp-accent: #506b9d;
     --tp-accent-ink: #506b9d;
@@ -21,7 +21,7 @@ export const tokens = css`
     --tp-now: #93939a;
     --tp-error: #b42318;
     --tp-danger-fill: #c62828;
-    --tp-night: rgba(60, 50, 40, 0.05);
+    --tp-night: rgba(30, 40, 60, 0.05);
     --tp-shadow: 0 1px 2px rgba(20, 20, 50, 0.04), 0 4px 18px rgba(20, 20, 50, 0.07);
     --tp-radius: 14px;
     --tp-label-width: 260px;
