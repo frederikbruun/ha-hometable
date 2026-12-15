@@ -73,14 +73,15 @@ def test_two_slot_day_becomes_schedule_and_default():
     ]
 
 
-def test_heating_scheme_picks_the_shorter_slot_as_the_schedule():
+def test_heating_scheme_starts_with_the_first_slot_of_the_day():
     warm = {"service": "climate.set_temperature", "entity_id": "climate.stue", "service_data": {"temperature": 21}}
     cool = {"service": "climate.set_temperature", "entity_id": "climate.stue", "service_data": {"temperature": 17}}
     result = convert(_schedule([_slot("22:00", "06:00", [cool]), _slot("06:00", "22:00", [warm])]))
     model = validate_model(result["model"])
-    assert (model["start"]["time"], model["end"]["time"]) == ("22:00", "06:00")
-    assert model["targets"][0]["start"] == {"type": "temperature", "temperature": 17.0}
-    assert model["targets"][0]["end"] == {"type": "temperature", "temperature": 21.0}
+    # 06-22 is the schedule; 22-06, which runs past midnight, is the default.
+    assert (model["start"]["time"], model["end"]["time"]) == ("06:00", "22:00")
+    assert model["targets"][0]["start"] == {"type": "temperature", "temperature": 21.0}
+    assert model["targets"][0]["end"] == {"type": "temperature", "temperature": 17.0}
 
 
 def test_approximations_are_reported_but_still_convert():
@@ -122,7 +123,7 @@ def test_heating_programme_becomes_steps():
     result = convert(_schedule(slots))
     assert result["problems"] == []
     model = validate_model(result["model"])
-    # The longest slot (16-07) is the default; the day starts with the slot after it.
+    # The day starts with the first slot (07-08); the last (16-07) is the default.
     assert (model["start"]["time"], model["end"]["time"]) == ("07:00", "16:00")
     assert model["targets"] == [
         {"entity_id": "climate.stue", "start": {"type": "temperature", "temperature": 22.0},
@@ -131,3 +132,35 @@ def test_heating_programme_becomes_steps():
     assert model["steps"] == [
         {"at": {"type": "time", "time": "08:00"}, "actions": {"climate.stue": {"type": "temperature", "temperature": 18.0}}}
     ]
+
+
+def test_weekday_programme_keeps_its_weekdays():
+    """Regression: the 07:00 'on' of a Mon-Fri programme landed on Tue-Sat."""
+    on = {"service": "light.turn_on", "entity_id": "light.stue", "service_data": {}}
+    off = {"service": "light.turn_off", "entity_id": "light.stue", "service_data": {}}
+    days = ["mon", "tue", "wed", "thu", "fri"]
+    result = convert(_schedule([_slot("22:00", "07:00", [off]), _slot("07:00", "22:00", [on])], weekdays=days))
+    model = validate_model(result["model"])
+    assert (model["start"]["time"], model["end"]["time"], model["days"]) == ("07:00", "22:00", days)
+    assert model["targets"][0]["start"] == {"type": "on"} and model["targets"][0]["end"] == {"type": "off"}
+
+
+@pytest.mark.parametrize("service", ["script.turn_off", "script.toggle", "script.reload"])
+def test_script_domain_services_are_not_scripts(service):
+    """Regression: script.turn_off became 'activate the script called turn_off'."""
+    result = convert(_schedule([_slot("07:00", actions=[{"service": service, "entity_id": "script.wake", "service_data": {}}])]))
+    assert result["model"] is None
+    assert {p["code"] for p in result["problems"]} >= {"action"}
+
+
+def test_script_run_as_its_own_service():
+    result = convert(_schedule([_slot("07:00", actions=[{"service": "script.wake", "entity_id": None, "service_data": {}}])]))
+    assert validate_model(result["model"])["targets"][0] == {"entity_id": "script.wake", "start": {"type": "activate"}, "end": {"type": "none"}}
+
+
+def test_templates_and_brightness_zero():
+    template = {"service": "climate.set_temperature", "entity_id": "climate.a", "service_data": {"temperature": "{{ states('input_number.t') }}"}}
+    assert convert(_schedule([_slot("07:00", actions=[template])]))["model"] is None
+    dark = {"service": "light.turn_on", "entity_id": "light.a", "service_data": {"brightness": 0}}
+    model = validate_model(convert(_schedule([_slot("07:00", actions=[dark])]))["model"])
+    assert model["targets"][0]["start"] == {"type": "off"}
