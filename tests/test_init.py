@@ -426,3 +426,116 @@ async def test_edit_url_is_escaped(hass: HomeAssistant, hass_ws_client) -> None:
     await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 1})
     item = next(i for i in (await client.receive_json())["result"]["items"] if i["name"] == "Mærkeligt id")
     assert item["edit_url"] == "/config/automation/edit/..%2F..%2Fx%3Fy%23z"
+
+
+async def test_conflicts_in_overview_and_for_a_draft(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    every_day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    evening = validate_model(
+        {
+            "name": "Stue om aftenen",
+            "days": every_day,
+            "start": {"type": "time", "time": "18:00"},
+            "end": {"type": "time", "time": "23:00"},
+            "targets": [{"entity_id": "light.stue", "start": {"type": "on"}, "end": {"type": "off"}}],
+        }
+    )
+    goodnight = {
+        "id": "2001",
+        "alias": "Godnat",
+        "triggers": [{"trigger": "time", "at": "22:00:00"}],
+        "actions": [{"action": "light.turn_off", "target": {"entity_id": ["light.stue", "light.gang"]}}],
+    }
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(evening, RUNNING_ID), goodnight]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hometable/overview", "days": 3})
+    items = {i["id"]: i for i in (await client.receive_json())["result"]["items"]}
+    assert items["2001"]["targets"] == ["light.stue", "light.gang"]
+    conflict = items[RUNNING_ID]["conflicts"][0]
+    assert conflict["name"] == "Godnat"
+    assert conflict["entity_ids"] == ["light.stue"]
+    assert conflict["start_min"] == 22 * 60
+    assert conflict["dates"] == 3
+
+    # A draft that only touches the hallway after midnight clashes with nothing;
+    # editing the evening schedule itself excludes the saved version of it.
+    draft = {**copy.deepcopy(evening), "id": RUNNING_ID, "name": "Ny"}
+    await client.send_json({"id": 2, "type": "hometable/conflicts", "model": draft})
+    found = (await client.receive_json())["result"]["conflicts"]
+    assert [c["name"] for c in found] == ["Godnat"]
+    hallway = {
+        **copy.deepcopy(evening),
+        "start": {"type": "time", "time": "01:00"},
+        "end": {"type": "time", "time": "02:00"},
+        "targets": [{"entity_id": "light.gang", "start": {"type": "on"}, "end": {"type": "off"}}],
+    }
+    await client.send_json({"id": 3, "type": "hometable/conflicts", "model": hallway})
+    assert (await client.receive_json())["result"]["conflicts"] == []
+    # Leaving out the other automation (as when converting) leaves nothing to clash with.
+    goodnight_key = items["2001"]["key"]
+    await client.send_json({"id": 4, "type": "hometable/conflicts", "model": draft, "exclude": [goodnight_key]})
+    assert (await client.receive_json())["result"]["conflicts"] == []
+
+
+class _FakeSchedulerEntity:
+    """What Scheduler-component keeps in hass.data for each schedule."""
+
+    def __init__(self, entity_id, schedule, enabled=True):
+        self.entity_id = entity_id
+        self.schedule = schedule
+        self.enabled = enabled
+
+
+async def test_scheduler_component_schedules(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    coffee = {
+        "schedule_id": "a1b2c3",
+        "weekdays": ["daily"],
+        "start_date": None,
+        "end_date": None,
+        "timeslots": [
+            {"start": "06:45:00", "stop": None, "conditions": [], "condition_type": None, "track_conditions": False,
+             "actions": [{"service": "switch.turn_on", "entity_id": "switch.kaffe", "service_data": {}}]}
+        ],
+        "repeat_type": "repeat",
+        "name": "Kaffe",
+        "enabled": True,
+    }
+    broken = {"schedule_id": "zzz", "timeslots": "not a list", "weekdays": None}
+    hass.data["scheduler"] = {
+        "coordinator": object(),
+        "schedules": {
+            "a1b2c3": _FakeSchedulerEntity("switch.schedule_a1b2c3", coffee),
+            "zzz": _FakeSchedulerEntity("switch.schedule_zzz", broken),
+            "off": _FakeSchedulerEntity("switch.schedule_off", coffee, enabled=False),
+        },
+    }
+    hass.states.async_set("switch.schedule_a1b2c3", "on", {"friendly_name": "Kaffe"})
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 2})
+    items = [i for i in (await client.receive_json())["result"]["items"] if i["kind"] == "scheduler"]
+    by_key = {i["key"]: i for i in items}
+    assert "switch.schedule_off" not in by_key
+    coffee_item = by_key["switch.schedule_a1b2c3"]
+    assert coffee_item["name"] == "Kaffe" and coffee_item["enabled"]
+    assert coffee_item["targets"] == ["switch.kaffe"]
+    assert [o["start"] for o in coffee_item["occurrences"]] == ["06:45", "06:45"]
+    assert coffee_item["rule_actions"] == [[{"action": "switch.turn_on", "entity_ids": ["switch.kaffe"]}]]
+    assert "switch.schedule_zzz" not in by_key  # odd data is skipped, not an error
+
+    await client.send_json({"id": 2, "type": "hometable/scheduler/convert", "entity_id": "switch.schedule_a1b2c3"})
+    result = (await client.receive_json())["result"]
+    assert result["model"]["start"] == {"type": "time", "time": "06:45"}
+    assert result["problems"] == []
+
+    await client.send_json({"id": 3, "type": "hometable/scheduler/convert", "entity_id": "switch.nope"})
+    assert (await client.receive_json())["error"]["code"] == "not_found"
