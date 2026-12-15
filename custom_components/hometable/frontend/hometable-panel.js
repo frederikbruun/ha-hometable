@@ -254,7 +254,9 @@ class HometablePanel extends LitElement {
   }
 
   _color(item) {
-    return this._enabled(item) ? categoryOf(item).color : OFF_COLOR;
+    if (!this._enabled(item)) return OFF_COLOR;
+    const cat = categoryOf(item);
+    return (this.hasAttribute("dark") && cat.dark) || cat.color;
   }
 
   _visibleItems() {
