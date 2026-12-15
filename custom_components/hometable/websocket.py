@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MAX_DAYS, MAX_YEARS_AWAY
 from .card import OPTION_CARD_DETAILS, build_card, card_details_allowed
-from .pause import ALL, MAX_DAYS_AHEAD, day_start
+from .pause import ALL, MAX_DAYS_AHEAD, MAX_PAUSES, TooManyPauses, day_start
 from .scheduler_import import convert, find_schedule
 from .overview import (
     AUTOMATION_DOMAIN,
@@ -163,7 +163,9 @@ def ws_pause_list(
     {
         vol.Required("type"): "hometable/pause/set",
         vol.Optional("pause_id"): vol.All(str, vol.Length(min=1, max=40)),
-        vol.Required("targets"): vol.Any(ALL, vol.All([cv.entity_id], vol.Length(min=1, max=500))),
+        vol.Required("targets"): vol.Any(
+            ALL, vol.All([vol.All(cv.entity_id, vol.Match(r"^automation\."))], vol.Length(min=1, max=500))
+        ),
         # Either a number of days from now, or a range of whole days.
         vol.Exclusive("days", "when"): vol.All(vol.Coerce(int), vol.Range(min=1, max=365)),
         vol.Exclusive("start_date", "when"): cv.date,
@@ -191,9 +193,13 @@ async def ws_pause_set(
     else:
         connection.send_error(msg["id"], "invalid_dates", "Give days, or a start and end date.")
         return
-    pause = await _pauses(hass).async_set(
-        msg["targets"], start, end, msg["reason"], msg["reset"], msg.get("pause_id")
-    )
+    try:
+        pause = await _pauses(hass).async_set(
+            msg["targets"], start, end, msg["reason"], msg["reset"], msg.get("pause_id")
+        )
+    except TooManyPauses:
+        connection.send_error(msg["id"], "too_many", f"Remove a pause first (at most {MAX_PAUSES}).")
+        return
     connection.send_result(msg["id"], pause)
 
 
