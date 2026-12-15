@@ -278,7 +278,9 @@ def _check_steps(model: dict[str, Any]) -> dict[str, Any]:
         if step["at"] in points:
             raise vol.Invalid("two events are at the same time")
         points.append(step["at"])
-    if not steps_in_order(model):
+    # With sun times the order depends on the place and the season, so that is
+    # checked with the real sun times over the year when saving.
+    if all(p["type"] == "time" for p in points) and not steps_in_order(model):
         raise vol.Invalid("steps must come between the start and the end, in order")
     return model
 
@@ -767,6 +769,13 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 "steps": steps,
             }
         )
+        # With fixed times the day shifts follow from the times; a config that
+        # shifts differently was edited by hand (saving would undo it).
+        if end is not None and start["type"] == "time" and end["type"] == "time":
+            _expect(overnight == is_overnight(model))
+        for step, shifted in zip(model["steps"], shifts, strict=True):
+            if start["type"] == "time" and step["at"]["type"] == "time":
+                _expect(shifted == step_shifts({**model, "steps": [step]})[0])
         # Strict check: regenerate and compare so hand edits are never lost.
         rebuilt = to_automation(model, config["id"], overnight=overnight, shifts=shifts)
         for key in ("triggers", "actions", "mode", "description"):
