@@ -1,0 +1,137 @@
+"""Tests for pauses, vacations and the vacation switch."""
+
+from datetime import timedelta
+
+from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from custom_components.hometable.const import DOMAIN
+
+TIMED = [
+    {"id": "t1", "alias": "Morgen", "triggers": [{"trigger": "time", "at": "07:00:00"}], "actions": []},
+    {"id": "t2", "alias": "Aften", "triggers": [{"trigger": "time", "at": "19:00:00"}], "actions": []},
+    {"id": "t3", "alias": "Allerede slukket", "initial_state": False, "triggers": [{"trigger": "time", "at": "12:00:00"}], "actions": []},
+    {"id": "e1", "alias": "Dørklokke", "triggers": [{"trigger": "state", "entity_id": "binary_sensor.door"}], "actions": []},
+]
+
+
+async def _setup(hass: HomeAssistant):
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "automation", {"automation": TIMED})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return hass.data[DOMAIN]["pauses"]
+
+
+def _state(hass, entity_id):
+    return hass.states.get(entity_id).state
+
+
+async def test_pause_some_and_resume(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {"id": 1, "type": "hometable/pause/set", "targets": ["automation.morgen", "automation.allerede_slukket"], "days": 3}
+    )
+    pause = (await client.receive_json())["result"]
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "off"
+    assert _state(hass, "automation.aften") == "on"
+
+    await client.send_json({"id": 2, "type": "hometable/overview", "days": 7})
+    items = {i["entity_id"]: i for i in (await client.receive_json())["result"]["items"] if i["kind"] == "automation"}
+    assert items["automation.morgen"]["paused_until"] == pause["end"]
+    today = dt_util.now().date()
+    upcoming = [
+        o for o in items["automation.morgen"]["occurrences"]
+        if today < dt_util.parse_date(o["date"]) <= today + timedelta(days=2)
+    ]
+    assert upcoming and all(o.get("paused") for o in upcoming)
+    later = [o for o in items["automation.morgen"]["occurrences"] if dt_util.parse_date(o["date"]) > today + timedelta(days=3)]
+    assert later and not any(o.get("paused") for o in later)
+    assert items["automation.allerede_slukket"]["paused_until"] is None  # was off already
+
+    await client.send_json({"id": 3, "type": "hometable/pause/delete", "pause_id": pause["id"]})
+    assert (await client.receive_json())["result"] == {"deleted": True}
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "on"
+    assert _state(hass, "automation.allerede_slukket") == "off"  # stays as it was
+
+
+async def test_vacation_switch_pauses_only_timed_automations(hass: HomeAssistant) -> None:
+    manager = await _setup(hass)
+    switch = "switch.hometable_vacation_mode"
+    assert _state(hass, switch) == "off"
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    await hass.async_block_till_done()
+    assert _state(hass, switch) == "on"
+    assert _state(hass, "automation.morgen") == "off"
+    assert _state(hass, "automation.aften") == "off"
+    assert _state(hass, "automation.dorklokke") == "on"  # event-driven, not paused
+
+    # Switched on by hand during the vacation: left alone, even when pauses change.
+    await hass.services.async_call("automation", "turn_on", {"entity_id": "automation.aften"}, blocking=True)
+    await manager.async_reconcile()
+    assert _state(hass, "automation.aften") == "on"
+
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    await hass.async_block_till_done()
+    assert _state(hass, switch) == "off"
+    assert _state(hass, "automation.morgen") == "on"
+
+
+async def test_a_pause_ends_by_itself(hass: HomeAssistant, freezer) -> None:
+    manager = await _setup(hass)
+    now = dt_util.utcnow()
+    await manager.async_set(["automation.morgen"], now, now + timedelta(minutes=30))
+    assert _state(hass, "automation.morgen") == "off"
+    freezer.tick(timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "on"
+    assert manager.pauses == []
+
+
+async def test_a_future_pause_starts_by_itself(hass: HomeAssistant, freezer) -> None:
+    manager = await _setup(hass)
+    now = dt_util.utcnow()
+    await manager.async_set(["automation.aften"], now + timedelta(hours=1), now + timedelta(hours=2))
+    assert _state(hass, "automation.aften") == "on"
+    freezer.tick(timedelta(hours=1, minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.aften") == "off"
+
+
+async def test_restart_keeps_what_a_vacation_switched_off(hass: HomeAssistant) -> None:
+    manager = await _setup(hass)
+    await manager.async_set_vacation(True)
+    assert "automation.morgen" in manager.paused_by_us
+    # Right after a restart the automations may not be loaded yet.
+    manager._timed_entities = list
+    await manager.async_reconcile()
+    assert "automation.morgen" in manager.paused_by_us
+
+
+async def test_pause_dates_are_checked(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    today = dt_util.now().date()
+    await client.send_json(
+        {"id": 1, "type": "hometable/pause/set", "targets": "all",
+         "start_date": str(today + timedelta(days=5)), "end_date": str(today + timedelta(days=2))}
+    )
+    assert (await client.receive_json())["error"]["code"] == "invalid_dates"
+    await client.send_json(
+        {"id": 2, "type": "hometable/pause/set", "targets": "all",
+         "start_date": str(today + timedelta(days=2)), "end_date": str(today + timedelta(days=5))}
+    )
+    pause = (await client.receive_json())["result"]
+    assert pause["targets"] == "all"
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "on"  # not started yet
