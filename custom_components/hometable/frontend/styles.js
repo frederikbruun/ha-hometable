@@ -297,6 +297,10 @@ export const sheet = css`
     align-items: flex-end;
     justify-content: center;
   }
+  /* The dialog itself takes focus on open; its controls keep their focus rings. */
+  .sheet:focus {
+    outline: none;
+  }
   .sheet {
     background: var(--tp-bg);
     color: var(--tp-text);
