@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Tidsplan",
+        "description": "Adds a Tidsplan panel to the sidebar with a day and week timeline of your automations and schedules."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Tidsplan is already set up."
+    }
+  }
+}

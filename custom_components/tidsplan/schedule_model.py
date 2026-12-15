@@ -1,0 +1,602 @@
+"""The Homey-style schedule model and its mapping to a Home Assistant automation.
+
+A schedule created in the Tidsplan editor is stored as a normal automation
+with a fixed shape, so it keeps working without this integration and can be
+inspected in Home Assistant's own editor. ``to_automation`` builds that shape
+and ``from_automation`` reads it back. If someone has edited the automation so
+that it no longer matches the shape, ``from_automation`` returns None and the
+panel sends the user to Home Assistant's editor instead of overwriting it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+import re
+import secrets
+from typing import Any
+
+import voluptuous as vol
+
+from .const import (
+    MANAGED_DESCRIPTION,
+    MANAGED_ID_PREFIX,
+    TRIGGER_ID_END,
+    TRIGGER_ID_START,
+    WEEKDAYS,
+)
+from .parser import TimePoint, TimeRule, as_list, parse_offset, parse_time
+
+# \Z rather than $ so a trailing newline does not pass.
+ID_RE = re.compile(rf"^{MANAGED_ID_PREFIX}[0-9a-f]{{8,32}}\Z")
+HHMM_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d\Z")
+ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
+
+# Which actions each domain supports, per phase.
+DOMAIN_ACTIONS: dict[str, set[str]] = {
+    "light": {"on", "off", "none"},
+    "switch": {"on", "off", "none"},
+    "fan": {"on", "off", "none"},
+    "input_boolean": {"on", "off", "none"},
+    "media_player": {"on", "off", "none"},
+    "cover": {"open", "close", "position", "none"},
+    "climate": {"temperature", "off", "none"},
+    "scene": {"activate", "none"},
+    "script": {"activate", "none"},
+}
+SUPPORTED_DOMAINS = tuple(DOMAIN_ACTIONS)
+
+# Sun events used to decide whether a schedule runs past midnight when no real
+# sun times are available.
+FALLBACK_SUN_MINUTES = {"sunrise": 6 * 60, "sunset": 18 * 60}
+
+# Keys Tidsplan writes. Anything else means the automation was edited by hand.
+_MANAGED_KEYS = {
+    "id", "alias", "description", "mode",
+    "triggers", "trigger", "conditions", "condition", "actions", "action",
+}
+
+MinuteResolver = Callable[[dict[str, Any]], int]
+
+
+def _entity_id(value: Any) -> str:
+    if not isinstance(value, str) or not ENTITY_RE.match(value):
+        raise vol.Invalid("invalid entity id")
+    if value.split(".", 1)[0] not in SUPPORTED_DOMAINS:
+        raise vol.Invalid(f"unsupported entity type: {value.split('.', 1)[0]}")
+    return value
+
+
+def _rgb(value: Any) -> list[int]:
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 3
+        or not all(isinstance(v, int) and not isinstance(v, bool) for v in value)
+        or not all(0 <= v <= 255 for v in value)
+    ):
+        raise vol.Invalid("rgb must be three numbers 0-255")
+    return list(value)
+
+
+def _by_type(schemas: dict[str, vol.Schema]) -> Callable[[Any], dict[str, Any]]:
+    """Pick the schema from the "type" key, so errors point at the right fields."""
+
+    def validate(value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict) or value.get("type") not in schemas:
+            raise vol.Invalid(f"type must be one of: {', '.join(sorted(schemas))}")
+        return schemas[value["type"]](value)
+
+    return validate
+
+
+POINT_SCHEMA = _by_type({
+    "time": vol.Schema({vol.Required("type"): "time", vol.Required("time"): vol.Match(HHMM_RE)}),
+    "sun": vol.Schema(
+        {
+            vol.Required("type"): "sun",
+            vol.Required("event"): vol.In(["sunrise", "sunset"]),
+            vol.Optional("offset", default=0): vol.All(
+                vol.Coerce(int), vol.Range(min=-720, max=720)
+            ),
+        }
+    ),
+})
+
+_SIMPLE_ACTION = {
+    kind: vol.Schema({vol.Required("type"): kind})
+    for kind in ("off", "open", "close", "activate", "none")
+}
+ACTION_SCHEMA = _by_type({
+    "on": vol.Schema(
+        {
+            vol.Required("type"): "on",
+            vol.Optional("brightness"): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+            vol.Optional("rgb"): _rgb,
+        }
+    ),
+    **_SIMPLE_ACTION,
+    "position": vol.Schema(
+        {
+            vol.Required("type"): "position",
+            vol.Required("position"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+        }
+    ),
+    "temperature": vol.Schema(
+        {
+            vol.Required("type"): "temperature",
+            # Wide enough for both °C and °F; the thermostat enforces its own limits.
+            vol.Required("temperature"): vol.All(
+                vol.Coerce(float), vol.Range(min=4, max=95)
+            ),
+        }
+    ),
+})
+
+_NUMERIC_CONDITION = {
+    kind: vol.Schema(
+        {
+            vol.Required("type"): kind,
+            vol.Required("entity_id"): vol.Match(ENTITY_RE),
+            vol.Required("value"): vol.Coerce(float),
+        }
+    )
+    for kind in ("below", "above")
+}
+CONDITION_SCHEMA = _by_type({
+    "someone_home": vol.Schema({vol.Required("type"): "someone_home"}),
+    "nobody_home": vol.Schema({vol.Required("type"): "nobody_home"}),
+    "state": vol.Schema(
+        {
+            vol.Required("type"): "state",
+            vol.Required("entity_id"): vol.Match(ENTITY_RE),
+            vol.Required("state"): vol.All(str, vol.Length(min=1, max=100)),
+        }
+    ),
+    **_NUMERIC_CONDITION,
+})
+
+TARGET_SCHEMA = vol.Schema(
+    {
+        vol.Required("entity_id"): _entity_id,
+        vol.Required("start"): ACTION_SCHEMA,
+        vol.Optional("end", default=lambda: {"type": "none"}): ACTION_SCHEMA,
+    }
+)
+
+
+def _unique_days(value: list[str]) -> list[str]:
+    if len(set(value)) != len(value):
+        raise vol.Invalid("duplicate weekday")
+    return sorted(value, key=WEEKDAYS.index)
+
+
+def _unique_targets(value: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ids = [target["entity_id"] for target in value]
+    if len(set(ids)) != len(ids):
+        raise vol.Invalid("each device can only be added once")
+    return value
+
+
+def _check_target_actions(model: dict[str, Any]) -> dict[str, Any]:
+    for target in model["targets"]:
+        domain = target["entity_id"].split(".", 1)[0]
+        allowed = DOMAIN_ACTIONS[domain]
+        for phase in ("start", "end"):
+            action_type = target[phase]["type"]
+            if action_type not in allowed:
+                raise vol.Invalid(
+                    f"{target['entity_id']}: '{action_type}' is not possible for {domain}"
+                )
+            if action_type == "on" and domain != "light" and len(target[phase]) > 1:
+                raise vol.Invalid(f"{target['entity_id']}: brightness/color only for lights")
+        if model["end"] is None and target["end"]["type"] != "none":
+            raise vol.Invalid("end actions need an end time")
+    if all(t["start"]["type"] == "none" for t in model["targets"]):
+        raise vol.Invalid("at least one device must do something at the start")
+    return model
+
+
+MODEL_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Optional("id"): vol.Match(ID_RE),
+            vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
+            vol.Required("days"): vol.All(
+                [vol.In(WEEKDAYS)], vol.Length(min=1, max=7), _unique_days
+            ),
+            vol.Required("start"): POINT_SCHEMA,
+            vol.Optional("end", default=None): vol.Any(None, POINT_SCHEMA),
+            vol.Optional("conditions", default=list): vol.All(
+                [CONDITION_SCHEMA], vol.Length(max=10)
+            ),
+            vol.Required("targets"): vol.All(
+                [TARGET_SCHEMA], vol.Length(min=1, max=30), _unique_targets
+            ),
+        }
+    ),
+    _check_target_actions,
+)
+
+
+def validate_model(model: Any) -> dict[str, Any]:
+    """Validate and normalize an editor model. Raises vol.Invalid."""
+    return MODEL_SCHEMA(model)
+
+
+def new_id() -> str:
+    """Return a fresh automation id for a Tidsplan schedule."""
+    return f"{MANAGED_ID_PREFIX}{secrets.token_hex(6)}"
+
+
+def is_managed_id(automation_id: Any) -> bool:
+    """True if the id looks like one Tidsplan created."""
+    return isinstance(automation_id, str) and bool(ID_RE.match(automation_id))
+
+
+# ---------------------------------------------------------------------------
+# Model -> automation
+# ---------------------------------------------------------------------------
+
+
+def _offset_str(minutes: int) -> str:
+    sign = "-" if minutes < 0 else ""
+    minutes = abs(minutes)
+    return f"{sign}{minutes // 60:02d}:{minutes % 60:02d}:00"
+
+
+def _point_trigger(point: dict[str, Any], trigger_id: str) -> dict[str, Any]:
+    if point["type"] == "time":
+        return {"trigger": "time", "at": f"{point['time']}:00", "id": trigger_id}
+    trigger: dict[str, Any] = {"trigger": "sun", "event": point["event"]}
+    if point.get("offset"):
+        trigger["offset"] = _offset_str(point["offset"])
+    trigger["id"] = trigger_id
+    return trigger
+
+
+def _service_call(entity_id: str, action: dict[str, Any]) -> dict[str, Any] | None:
+    domain = entity_id.split(".", 1)[0]
+    kind = action["type"]
+    data: dict[str, Any] = {}
+    if kind == "none":
+        return None
+    if kind == "on":
+        service = f"{domain}.turn_on"
+        if "brightness" in action:
+            data["brightness_pct"] = action["brightness"]
+        if "rgb" in action:
+            data["rgb_color"] = list(action["rgb"])
+    elif kind == "off":
+        service = f"{domain}.turn_off"
+    elif kind == "open":
+        service = "cover.open_cover"
+    elif kind == "close":
+        service = "cover.close_cover"
+    elif kind == "position":
+        service = "cover.set_cover_position"
+        data["position"] = action["position"]
+    elif kind == "temperature":
+        service = "climate.set_temperature"
+        data["temperature"] = action["temperature"]
+    elif kind == "activate":
+        service = f"{domain}.turn_on"
+    else:  # pragma: no cover - guarded by the schema
+        return None
+    call: dict[str, Any] = {"action": service, "target": {"entity_id": entity_id}}
+    if data:
+        call["data"] = data
+    return call
+
+
+def condition_config(condition: dict[str, Any]) -> dict[str, Any]:
+    kind = condition["type"]
+    if kind == "someone_home":
+        return {"condition": "numeric_state", "entity_id": "zone.home", "above": 0}
+    if kind == "nobody_home":
+        return {"condition": "numeric_state", "entity_id": "zone.home", "below": 1}
+    if kind == "state":
+        return {
+            "condition": "state",
+            "entity_id": condition["entity_id"],
+            "state": condition["state"],
+        }
+    return {
+        "condition": "numeric_state",
+        "entity_id": condition["entity_id"],
+        kind: condition["value"],
+    }
+
+
+def _weekday_condition(days: list[str]) -> list[dict[str, Any]]:
+    if len(days) == 7:
+        return []
+    return [{"condition": "time", "weekday": list(days)}]
+
+
+def shift_days(days: list[str]) -> list[str]:
+    """Each weekday moved one day forward (for the end of overnight schedules)."""
+    shifted = {WEEKDAYS[(WEEKDAYS.index(day) + 1) % 7] for day in days}
+    return sorted(shifted, key=WEEKDAYS.index)
+
+
+def point_minutes(point: dict[str, Any], sun_minutes: MinuteResolver | None = None) -> int:
+    """Approximate minute of day for a point, used to detect overnight schedules."""
+    if point["type"] == "time":
+        hour, minute = point["time"].split(":")
+        return int(hour) * 60 + int(minute)
+    base = (
+        sun_minutes(point)
+        if sun_minutes is not None
+        else FALLBACK_SUN_MINUTES[point["event"]]
+    )
+    return base + int(point.get("offset", 0))
+
+
+def is_overnight(model: dict[str, Any], sun_minutes: MinuteResolver | None = None) -> bool:
+    """True if the end comes at or before the start, so it ends the next day."""
+    if model["end"] is None:
+        return False
+    return point_minutes(model["end"], sun_minutes) <= point_minutes(
+        model["start"], sun_minutes
+    )
+
+
+def overnight_over_year(
+    model: dict[str, Any], resolvers: list[MinuteResolver]
+) -> bool | None:
+    """Overnight decision for sun times across the year, None if it changes.
+
+    The end of an overnight schedule is tied to the next weekday, so a schedule
+    that is overnight in June but not in December cannot be expressed. Each
+    resolver gives sun minutes for one sample date.
+    """
+    answers = {is_overnight(model, resolver) for resolver in resolvers}
+    return answers.pop() if len(answers) == 1 else None
+
+
+def to_automation(
+    model: dict[str, Any],
+    automation_id: str,
+    *,
+    overnight: bool | None = None,
+    sun_minutes: MinuteResolver | None = None,
+) -> dict[str, Any]:
+    """Build the automation config for a validated model."""
+    if overnight is None:
+        overnight = is_overnight(model, sun_minutes)
+    triggers = [_point_trigger(model["start"], TRIGGER_ID_START)]
+    start_sequence = [
+        call
+        for target in model["targets"]
+        if (call := _service_call(target["entity_id"], target["start"])) is not None
+    ]
+    options: list[dict[str, Any]] = [
+        {
+            "conditions": [
+                {"condition": "trigger", "id": TRIGGER_ID_START},
+                *_weekday_condition(model["days"]),
+                *(condition_config(c) for c in model["conditions"]),
+            ],
+            "sequence": start_sequence,
+        }
+    ]
+    if model["end"] is not None:
+        triggers.append(_point_trigger(model["end"], TRIGGER_ID_END))
+        end_days = shift_days(model["days"]) if overnight else list(model["days"])
+        options.append(
+            {
+                "conditions": [
+                    {"condition": "trigger", "id": TRIGGER_ID_END},
+                    *_weekday_condition(end_days),
+                ],
+                "sequence": [
+                    call
+                    for target in model["targets"]
+                    if (call := _service_call(target["entity_id"], target["end"]))
+                    is not None
+                ],
+            }
+        )
+    return {
+        "id": automation_id,
+        "alias": model["name"],
+        "description": MANAGED_DESCRIPTION,
+        "mode": "restart",
+        "triggers": triggers,
+        "conditions": [],
+        "actions": [{"choose": options}],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Automation -> model
+# ---------------------------------------------------------------------------
+
+
+class _NotManaged(Exception):
+    """The automation does not have the Tidsplan shape."""
+
+
+def _expect(condition: bool) -> None:
+    if not condition:
+        raise _NotManaged
+
+
+def _read_point(trigger: dict[str, Any], trigger_id: str) -> dict[str, Any]:
+    _expect(trigger.get("id") == trigger_id)
+    platform = trigger.get("trigger", trigger.get("platform"))
+    if platform == "time":
+        at = parse_time(trigger.get("at"))
+        _expect(at is not None and at.second == 0)
+        return {"type": "time", "time": at.strftime("%H:%M")}
+    _expect(platform == "sun" and trigger.get("event") in ("sunrise", "sunset"))
+    offset = parse_offset(trigger.get("offset"))
+    _expect(offset is not None and offset.total_seconds() % 60 == 0)
+    return {"type": "sun", "event": trigger["event"], "offset": int(offset.total_seconds() // 60)}
+
+
+def _read_action(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    service = call.get("action", call.get("service"))
+    target = call.get("target") or {}
+    _expect(isinstance(service, str) and isinstance(target, dict))
+    entity_id = target.get("entity_id")
+    _expect(isinstance(entity_id, str))
+    data = call.get("data") or {}
+    domain, verb = service.split(".", 1)
+    _expect(entity_id.split(".", 1)[0] == domain)
+    if verb == "turn_on" and domain in ("scene", "script"):
+        return entity_id, {"type": "activate"}
+    if verb == "turn_on":
+        action: dict[str, Any] = {"type": "on"}
+        if "brightness_pct" in data:
+            action["brightness"] = data["brightness_pct"]
+        if "rgb_color" in data:
+            action["rgb"] = list(data["rgb_color"])
+        return entity_id, action
+    if verb == "turn_off":
+        return entity_id, {"type": "off"}
+    if service == "cover.open_cover":
+        return entity_id, {"type": "open"}
+    if service == "cover.close_cover":
+        return entity_id, {"type": "close"}
+    if service == "cover.set_cover_position":
+        return entity_id, {"type": "position", "position": data.get("position")}
+    if service == "climate.set_temperature":
+        return entity_id, {"type": "temperature", "temperature": data.get("temperature")}
+    raise _NotManaged
+
+
+def _read_condition(condition: dict[str, Any]) -> dict[str, Any]:
+    kind = condition.get("condition")
+    entity_id = condition.get("entity_id")
+    if kind == "numeric_state" and entity_id == "zone.home":
+        if condition.get("above") == 0 and "below" not in condition:
+            return {"type": "someone_home"}
+        if condition.get("below") == 1 and "above" not in condition:
+            return {"type": "nobody_home"}
+    if kind == "state":
+        return {"type": "state", "entity_id": entity_id, "state": condition.get("state")}
+    if kind == "numeric_state":
+        has_below, has_above = "below" in condition, "above" in condition
+        _expect(has_below != has_above)
+        key = "below" if has_below else "above"
+        return {"type": key, "entity_id": entity_id, "value": condition[key]}
+    raise _NotManaged
+
+
+def _split_branch(option: dict[str, Any], trigger_id: str) -> tuple[list[str], list[Any]]:
+    conditions = as_list(option.get("conditions"))
+    _expect(bool(conditions) and conditions[0] == {"condition": "trigger", "id": trigger_id})
+    rest = conditions[1:]
+    days = list(WEEKDAYS)
+    if rest and isinstance(rest[0], dict) and rest[0].get("condition") == "time":
+        _expect(set(rest[0]) == {"condition", "weekday"})
+        days = [d for d in as_list(rest[0]["weekday"])]
+        rest = rest[1:]
+    return days, rest
+
+
+def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Read a Tidsplan model back from an automation, or None if not possible."""
+    if not isinstance(config, dict) or not is_managed_id(config.get("id")):
+        return None
+    if not set(config) <= _MANAGED_KEYS:
+        return None
+    try:
+        triggers = as_list(config.get("triggers", config.get("trigger")))
+        _expect(1 <= len(triggers) <= 2)
+        start = _read_point(triggers[0], TRIGGER_ID_START)
+        end = _read_point(triggers[1], TRIGGER_ID_END) if len(triggers) == 2 else None
+        _expect(not as_list(config.get("conditions", config.get("condition"))))
+        actions = as_list(config.get("actions", config.get("action")))
+        _expect(len(actions) == 1 and isinstance(actions[0], dict))
+        options = as_list(actions[0].get("choose"))
+        _expect(len(options) == (2 if end else 1) and set(actions[0]) == {"choose"})
+
+        days, extra = _split_branch(options[0], TRIGGER_ID_START)
+        conditions = [_read_condition(c) for c in extra]
+        targets: dict[str, dict[str, Any]] = {}
+        for call in as_list(options[0].get("sequence")):
+            entity_id, action = _read_action(call)
+            _expect(entity_id not in targets)
+            targets[entity_id] = {"entity_id": entity_id, "start": action, "end": {"type": "none"}}
+
+        overnight = False
+        if end is not None:
+            end_days, end_extra = _split_branch(options[1], TRIGGER_ID_END)
+            _expect(not end_extra)
+            if sorted(end_days, key=WEEKDAYS.index) != sorted(days, key=WEEKDAYS.index):
+                _expect(set(end_days) == set(shift_days(days)))
+                overnight = True
+            for call in as_list(options[1].get("sequence")):
+                entity_id, action = _read_action(call)
+                target = targets.setdefault(
+                    entity_id,
+                    {"entity_id": entity_id, "start": {"type": "none"}, "end": {"type": "none"}},
+                )
+                _expect(target["end"] == {"type": "none"})
+                target["end"] = action
+
+        model = validate_model(
+            {
+                "id": config["id"],
+                "name": config.get("alias") or config["id"],
+                "days": days,
+                "start": start,
+                "end": end,
+                "conditions": conditions,
+                "targets": list(targets.values()),
+            }
+        )
+        # Strict check: regenerate and compare so hand edits are never lost.
+        rebuilt = to_automation(model, config["id"], overnight=overnight)
+        for key in ("triggers", "actions", "mode", "description"):
+            _expect(_canonical(config.get(key, config.get(key.rstrip("s")))) == _canonical(rebuilt[key]))
+    except (_NotManaged, vol.Invalid, KeyError, ValueError, TypeError, AttributeError):
+        return None
+    model["overnight"] = overnight
+    return model
+
+
+def _canonical(value: Any) -> Any:
+    """Normalize old syntax keys so a saved config compares equal to a rebuilt one."""
+    if isinstance(value, list):
+        return [_canonical(v) for v in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key == "platform":
+                key = "trigger"
+            elif key == "service":
+                key = "action"
+            if key == "offset" and (offset := parse_offset(item)) is not None:
+                result[key] = int(offset.total_seconds())  # "-00:30:00" == -1800
+            elif key == "at" and (at := parse_time(item)) is not None:
+                result[key] = at.isoformat()
+            else:
+                result[key] = _canonical(item)
+        return result
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Model -> timeline rule
+# ---------------------------------------------------------------------------
+
+
+def _time_point(point: dict[str, Any]) -> TimePoint:
+    if point["type"] == "time":
+        at = parse_time(point["time"])
+        return TimePoint("fixed", at=at)
+    return TimePoint("sun", event=point["event"], offset=timedelta(minutes=point.get("offset", 0)))
+
+
+def model_rule(model: dict[str, Any]) -> TimeRule:
+    """The timeline rule for a schedule: a block, or a single event without end."""
+    days = frozenset(WEEKDAYS.index(d) for d in model["days"])
+    start = _time_point(model["start"])
+    if model.get("end") is None:
+        return TimeRule("time" if start.kind == "fixed" else "sun", start=start, weekdays=days)
+    return TimeRule("block", start=start, end=_time_point(model["end"]), weekdays=days)
