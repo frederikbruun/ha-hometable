@@ -22,6 +22,7 @@ from .schedule_model import (
     from_automation,
     new_id,
     overnight_over_year,
+    points_stay_within_day,
     to_automation,
     validate_model,
 )
@@ -102,7 +103,16 @@ def ws_build(
     else:
         automation_id = new_id()
 
-    overnight = overnight_over_year(model, sun_minutes_year(hass))
+    year = sun_minutes_year(hass)
+    if not points_stay_within_day(model, year):
+        connection.send_error(
+            msg["id"],
+            "sun_crosses_midnight",
+            "With this offset the sun time falls on another day during the year. "
+            "Use a smaller offset or a fixed time.",
+        )
+        return
+    overnight = overnight_over_year(model, year)
     if overnight is None:
         connection.send_error(
             msg["id"],

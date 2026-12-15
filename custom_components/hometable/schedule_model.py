@@ -193,6 +193,8 @@ def _check_target_actions(model: dict[str, Any]) -> dict[str, Any]:
             raise vol.Invalid("end actions need an end time")
     if all(t["start"]["type"] == "none" for t in model["targets"]):
         raise vol.Invalid("at least one device must do something at the start")
+    if model["end"] is not None and model["end"] == model["start"]:
+        raise vol.Invalid("start and end are the same time")
     return model
 
 
@@ -352,6 +354,24 @@ def overnight_over_year(
     """
     answers = {is_overnight(model, resolver) for resolver in resolvers}
     return answers.pop() if len(answers) == 1 else None
+
+
+def points_stay_within_day(
+    model: dict[str, Any], resolvers: list[MinuteResolver]
+) -> bool:
+    """False if a sun time plus its offset leaves 00:00-24:00 on any sampled day.
+
+    Home Assistant checks the weekday when the trigger fires, so a start at
+    "sunset + 3 h" that lands after midnight would be checked against the next
+    day and silently skipped.
+    """
+    for point in (model["start"], model["end"]):
+        if point is None or point["type"] != "sun":
+            continue
+        for resolver in resolvers:
+            if not 0 <= point_minutes(point, resolver) < 24 * 60:
+                return False
+    return True
 
 
 def to_automation(

@@ -217,3 +217,18 @@ async def test_hand_edited_schedule_still_shows_its_weekdays(hass: HomeAssistant
         "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
     }
     assert item["conditional"]
+
+
+async def test_build_refuses_sun_offset_across_midnight(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    model = {
+        **copy.deepcopy(EVENING),
+        "days": ["fri"],
+        "start": {"type": "sun", "event": "sunset", "offset": 150},
+        "end": {"type": "time", "time": "06:00"},
+    }
+    await client.send_json({"id": 1, "type": "hometable/build", "model": model})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "sun_crosses_midnight"
