@@ -327,7 +327,7 @@ export const COLORS = {
   cyan: "#209DB1",
   teal: "#1F9F81",
   green: "#449C4B",
-  slate: "#334155",
+  slate: "#64748B",
   slateDark: "#94A3B8",
   gray: "#8A8F98",
   // Fill behind white text (5.0:1), also used for selection and links.
