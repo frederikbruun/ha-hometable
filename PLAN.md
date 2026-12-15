@@ -1,0 +1,176 @@
+# Tidsplan – Homey-style schedule view for Home Assistant
+
+## Mål
+
+En custom integration til Home Assistant, der tilføjer et **Tidsplan**-panel i sidemenuen. Panelet viser alle tidsstyrede automationer og schedule-hjælpere på en 24-timers tidslinje (dag) og en ugeoversigt, ligesom Homey Schedules. Så kan man på ét blik se, hvad huset gør hvornår.
+
+**Færdig for v1:** Den kan installeres via HACS som custom repository. Panelet viser Freds egne automationer korrekt, også solopgang/solnedgang med offset og ugedage. Man kan slå en automation til og fra, hoppe direkte til editoren og **oprette og redigere tidsplaner i Homey-stil** direkte fra tidslinjen.
+
+## Validering (kort)
+
+Det her er ikke en SaaS. HACS-integrationer er gratis, så der er ingen betalende bruger. Første bruger er Fred selv, og gevinsten er dit eget overblik plus synlighed: et HACS-projekt og en video på BruunIT-kanalen.
+
+Det, der minder mest om idéen, er **Automations Overview Card** (aug. 2026). Det viser i går/i dag/i morgen, forudsiger tid-, sol- og mønster-triggere og viser tidligere kørsler fra traces. Det har ikke ugevisning, schedule-hjælpere eller til/fra. Tidsplan skiller sig ud med Homeys **ugerutine**, så schedule-hjælpere står som blokke ved siden af automationerne, og man kan slå til/fra direkte.
+
+Det mindste, der kan vises frem: et skærmbillede af din egen uge i panelet, lagt i HA Community-forummet. Alt, der ikke skal bruges til det, er skåret fra v1 (se "Ude").
+
+## MVP-omfang
+
+### Inde (v1)
+- Sidepanel `/tidsplan` (kun admin, fordi det læser automation-config)
+- **Dagvisning:** 24 t-akse (00–06–12–18–24) og én række pr. automation/schedule, med markører på tidspunkter, en "nu"-linje og ugedagschips Man–Søn
+- **Ugevisning:** 7 kolonner og alle hændelser pr. dag (kompakt)
+- **Detaljeark:** tryk på en række/markør og se triggere i klar tekst ("Kl. 06:30 på hverdage", "10 min før solnedgang (15:42)"), betingelser, handlinger (kort), sidst kørt, til/fra-knap og "Åbn i editor"
+- **Reagerer på hændelser:** en sammenklappet liste over automationer uden tidstrigger (state, event, zone osv.)
+- Filtre: søg, område, vis deaktiverede
+- Gruppering: efter område (standard) eller ingen
+- Følger HA-tema (lys/mørk) via HA's CSS-variabler; mobilvenlig fra 360 px
+- UI-tekst på dansk og engelsk efter `hass.language`
+- **Tidsplan-editor** (Homey-stil): opret med "+" eller ved at trykke på tidslinjen, og rediger eller slet egne tidsplaner (se nedenfor)
+
+### Ude (v2+)
+- Træk-og-slip af blokke på tidslinjen
+- Redigering af HA's egne schedule-hjælpere og af håndskrevne automationer i Tidsplan-editoren (de åbnes i HA's editor)
+- Dashboard-kort (Lovelace-card)
+- Kalender-triggere
+- Understøttelse af nielsfaber Scheduler-component (`switch.schedule_*`)
+- Historik fra traces (hvad *faktisk* kørte)
+
+## Hvad tolkes, og hvordan
+
+| Kilde | Vises som |
+|---|---|
+| `time`-trigger, fast tid / liste af tider / `weekday` | Prik på tidspunktet |
+| `time`-trigger med `input_datetime` eller timestamp-`sensor` (+ offset) | Prik på aktuel værdi, mærket "dynamisk" |
+| `sun`-trigger (sunrise/sunset + offset) | Prik med sol-ikon, beregnet pr. dag via HA's astral-helper og HA's lokation |
+| `time_pattern` | Gentagne prikker, eller stribet bånd ved mere end 48/døgn ("hvert 5. min") |
+| `schedule`-hjælper (`schedule.*`) | Blokke fra–til pr. ugedag via den offentlige `Schedule.get_schedule()` |
+| `time`-betingelse (`weekday`, `after`, `before`) | Afgrænser dage og tidsvindue |
+| `sun`-betingelse, andre betingelser | "Betinget"-mærke og tekst i detaljearket |
+| `template`-trigger og alt uden fast tid | Listen "Reagerer på hændelser" ("kan ikke forudsiges") |
+
+Både gammel (`trigger`/`platform`) og ny (`triggers`/`trigger`) syntaks håndteres. Blueprint-automationer læses fra den substituerede `raw_config`.
+
+## Tidsplan-editor
+
+En tidsplan i Tidsplan gemmes som en **almindelig HA-automation** (id `tidsplan_<hex>`). Det betyder, at den virker, selv hvis integrationen afinstalleres, at den kan ses i HA's egen editor, og at der ikke er nogen separat database, der kan løbe ud af sync.
+
+Editoren har disse felter:
+- **Navn** og **Aktiv**
+- **Gentag:** chips for Man–Søn og forudindstillingerne Hverdage, Weekend og Hele ugen
+- **Start:** et klokkeslæt, eller solopgang/solnedgang med en forskydning i minutter (±)
+- **Slut (valgfri):** samme valg. Uden slut er det en enkelt hændelse. En slut-tid før starten betyder, at tidsplanen løber over midnat
+- **Enheder:** pr. enhed er der en handling "Ved start" og en "Ved slut" (standardtilstand). Lys kan tændes/slukkes med lysstyrke og farve. Kontakt, ventilator og input_boolean kan tændes/slukkes. Gardiner kan åbnes/lukkes eller sættes til en position. Termostater kan få en temperatur. Scener og scripts kan aktiveres. Slut-handlingen forudfyldes efter typen: lys/kontakter slukkes, og gardiner åbnes
+- **Betingelser (valgfri):** kun hvis nogen er hjemme, kun hvis ingen er hjemme, kun hvis en entitet har en bestemt tilstand, og kun hvis en sensor er under/over en værdi
+
+Den genererede automation har en fast form: én trigger for start og én for slut (trigger-id `tidsplan_start`/`tidsplan_end`), et `choose` med ugedage og betingelser i hver gren, og `mode: restart`. Backend kan **oversætte begge veje** mellem model og automation, og det testes med roundtrip-tests. Hvis nogen har ændret automationen i HA's editor, så den ikke længere har den faste form, åbnes den i HA's editor i stedet, så intet bliver overskrevet.
+
+Gem og slet sker via HA's officielle config-API (`config/automation/config/<id>`), ligesom i HA's egen editor. Det kræver admin og den almindelige `automations.yaml`, som er standard.
+
+## Datamodel (ingen database)
+
+Integrationen gemmer intet. Den læser live fra `hass.data[automation]` (offentlig `raw_config`) og schedule-komponenten.
+
+Svar fra websocket `tidsplan/overview`:
+
+```
+{
+  generated_at, timezone,
+  sun: { "2026-12-15": { sunrise, sunset } , ... },
+  items: [{
+    id, entity_id, name, kind: "automation" | "schedule",
+    enabled, area_id, area_name, icon, edit_url, source: "ui" | "yaml",
+    last_triggered,
+    rules: [{ type: "time"|"sun"|"pattern"|"block", label, days: [0..6], dynamic }],
+    occurrences: [{ date, start, end|null, type, label }],
+    conditions: [label], actions: [label],
+    conditional: bool,
+    managed: bool,            // oprettet af Tidsplan
+    model: {...} | null       // editor-model, hvis managed og i fast form
+  }],
+  event_driven: [{ id, entity_id, name, enabled, area_name, triggers: [label] }]
+}
+```
+
+## Routes / sider
+- Sidepanel: `/tidsplan` (web component `tidsplan-panel`)
+- Statisk JS: `/tidsplan_static/…`
+- Websocket: `tidsplan/overview` `{ start: "YYYY-MM-DD", days: 1..14 }`
+- Websocket: `tidsplan/build` `{ model }` returnerer `{ id, config }` (valideret automation-config)
+- REST (HA's egen): `POST/DELETE /api/config/automation/config/<id>` til gem og slet
+- Til/fra bruger HA's egne `automation.turn_on/turn_off`; "Åbn i editor" går til `/config/automation/edit/<id>`
+
+## Stack
+- **Backend: Python, HA custom integration.** Det er den eneste måde at få adgang til automation-config og registrere et panel på.
+- **Frontend: Lit web component, vendoret som én fil, uden build-step.** HA bruger selv Lit, og så er der ingen npm-pipeline at vedligeholde.
+- **Distribution: GitHub-repo som HACS custom repository** med `hacs.json`, og senere en ansøgning til HACS default.
+- **Tests: pytest + `pytest-homeassistant-custom-component`** til parser/udregning/websocket, og **Playwright** til skærmbilleder af en preview-side med mock-data.
+- **CI: GitHub Actions med hassfest og HACS-validering.**
+- Ingen database, hosting, e-mail, analytics eller AI-udbyder. Ingen cookies, så der skal heller ikke være et cookiebanner.
+
+## Eksterne services og hemmeligheder
+Ingen.
+
+## Risici og åbne spørgsmål
+- **Uforudsigelige triggere** (template, komplekse betingelser) placeres i hændelseslisten frem for at blive gættet
+- **YAML-automationer uden `id`** kan ikke åbnes i editoren. De får et "YAML"-mærke
+- **Ændringer i HA's interne API'er:** kun offentlige attributter bruges (`raw_config`, `get_schedule`), og der testes mod nyeste HA-version
+- **Tidszoner og sommertid:** alt regnes i HA's tidszone, og der er tests for skiftedagene (28/3 og 31/10 2027)
+- **`time_pattern` hvert sekund:** antallet af forekomster har et loft, og de vises som bånd
+- **Skrivning af automationer** kræver `automations.yaml` (standard). Ellers vises en klar fejl
+- **Tidsplaner over midnat med sol-tider** vurderes ud fra dagens soltider
+- **Minimum HA-version:** 2024.10 (ny trigger-syntaks og `async_register_static_paths`)
+
+## Opgaveliste
+1. [x] Repo-skelet: `manifest.json`, `hacs.json`, config flow (én instans), et tomt panel i sidemenuen
+2. [x] `parser.py`: normalisér triggere, betingelser og handlinger til regler (rene funktioner) og ~20 YAML-fixtures med unit tests
+3. [x] `occurrences.py`: udfold reglerne for et datointerval, med sol, ugedage og sommertid, og unit tests
+4. [x] Websocket `tidsplan/overview` og en integrationstest med rigtig automation + schedule i test-hass
+5. [x] Panel: dagvisning (rækker, markører, nu-linje, dagchips, tema)
+6. [x] Ugevisning
+7. [x] Detaljeark: tekst for trigger/betingelse/handling, sidst kørt, til/fra, åbn i editor
+8. [x] Hændelsesliste, søg, områdefilter, vis deaktiverede
+8a. [x] `schedule_model.py`: validering af model → automation-config og tilbage (roundtrip-tests, overnat, sol-offset)
+8b. [x] Websocket `tidsplan/build` og overview, der markerer managed og viser blokke start→slut
+8c. [x] Editor-UI: gentag, start/slut, enhedsvælger, handlinger, betingelser, gem/slet og opret ved tryk på tidslinjen
+9. [x] Dansk og engelsk tekst
+10. [x] Playwright-skærmbilleder (mobil 390 px og desktop, lys og mørk). Ændret: det kører direkte mod en rigtig HA i stedet for en preview-side med mock-data
+11. [x] End-to-end: start en rigtig HA i workspace med eksempel-automationer og tag skærmbillede af panelet
+12. [x] README (da/en), CI-workflow, v0.1.0 som zip
+13. [x] Code review (separat agent) og sikkerheds-audit
+
+## Review og audit (14. dec. 2026)
+
+En separat agent har reviewet koden uden at have set opbygningen. Alle fund blev genskabt og er rettet med regressionstests (79 tests i alt):
+
+- **Håndrettelser gik tabt ved gem.** Nøgler som `variables` og `max_exceeded`, der var tilføjet i hånden, blev slettet. Nu tæller enhver ekstra nøgle som "ændret uden for Tidsplan", og automationen åbnes i HA's editor
+- **Sol-tidsplaner over midnat.** Om en tidsplan løber over midnat, blev afgjort ud fra dagens soltider. Nu tjekkes hele året, og en tidsplan, hvor svaret skifter med årstiden, afvises med en forklaring
+- **"Før" blev gemt som "efter"**, når minutterne stod på 0. Retningen gemmes nu for sig
+- **"Tænd" på kontakter m.m.** fik en lysstyrke med og kunne derfor ikke gemmes. Rettet
+- **Planlægger-hjælpere på HA før 2025.3** manglede, fordi `get_schedule()` ikke fandtes. Der er nu en fallback
+- Flere tidsbetingelser kombineres nu som HA gør det, og `after == before` behandles også som i HA
+- Forekomster lige efter midnat fra dagen før vises, `/0` i `time_pattern` får ikke længere panelet til at crashe, og regex afviser linjeskift til sidst
+- Temperaturer i °F virker, og "nu" og "i dag" følger HA's tidszone
+- Fejlbeskeder: sletning og til/fra har egne beskeder. Efter gem tjekkes det, at HA faktisk har indlæst automationen. Escape og klik udenfor lukker ikke editoren, hvis der er ændringer, der ikke er gemt
+- Panelet gentegnes kun, når en af dets egne entiteter ændrer sig, og entitetslister caches
+
+Audit:
+- Begge websocket-kommandoer og panelet kræver admin, og det er testet
+- Al input valideres med voluptuous
+- Der bruges ingen `unsafeHTML`, og den statiske route serverer kun `frontend/`
+- Der er ingen hemmeligheder, cookies eller persondata. `localStorage` gemmer kun visningsvalg
+- Afhængigheder er pinnet, og Lit er vendoret med licens
+
+Stadig åbent:
+- Et fast tidspunkt, der ikke findes på dagen, hvor uret stilles frem (fx 02:30 den 28/3), vises stadig, selvom HA springer det over
+- Valideringsfejl fra backend er på engelsk. Almindelige fejl fanges på dansk i editoren først
+- hassfest og HACS-validering kører først, når repoet ligger på GitHub (workflow er med)
+
+## v0.2.0: design i Homey-stil (15. dec. 2026)
+
+Farver og UI er hentet fra Homeys Schedules-side:
+- **Farver og flader:** lysegrå baggrund (#F4F4FA) og hvide kort med bløde skygger. Hændelser farves efter enhedstype: lys #F0A913, klima #F37E00, gardiner #75B300, ventilator, stikkontakt og stemning. Daghjælperen er blå (#007FF7), og til/fra-knapperne er grønne (#3FC400)
+- **Tidslinjen:** tynde, afrundede grå baner med farvede hændelser og en grå nu-markør. Solopgang og solnedgang har orange og lilla ikoner
+- **Detaljer:** opdelt i "Hændelse" og "Standard" med farvet sidebjælke og enhedschips, og "Kun hvis"-betingelser har farvede ikoner
+- **Editor:** forbundne dagknapper, en radioliste til Klokkeslæt, Solopgang og Solnedgang, og pr. enhed vælgere for Hændelse og Standard med lysstyrke-slider og farvevælger
+- Mørkt tema følger stadig Home Assistants farver

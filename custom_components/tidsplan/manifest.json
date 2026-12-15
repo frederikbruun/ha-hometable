@@ -1,0 +1,26 @@
+{
+  "domain": "tidsplan",
+  "name": "Tidsplan",
+  "after_dependencies": [
+    "schedule",
+    "sun"
+  ],
+  "codeowners": [
+    "@frederikbruun"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "automation",
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/frederikbruun/ha-tidsplan",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/frederikbruun/ha-tidsplan/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.2.0"
+}

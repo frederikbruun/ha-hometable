@@ -1,0 +1,313 @@
+// Turns the structured rules/conditions/actions from the backend into text.
+
+export const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+export function entityName(hass, entityId) {
+  const state = hass?.states?.[entityId];
+  return state?.attributes?.friendly_name || entityId;
+}
+
+export function formatDays(days, L) {
+  const set = [...new Set(days)].sort((a, b) => a - b);
+  if (set.length === 7) return L.t.everyDay;
+  if (set.length === 5 && set.every((d, i) => d === i)) return L.t.weekdays;
+  if (set.length === 2 && set[0] === 5 && set[1] === 6) return L.t.weekend;
+  return set.map((d) => L.days.short[d]).join(", ");
+}
+
+function sunWord(event, L) {
+  return event === "sunrise" ? L.t.sunrise.toLowerCase() : L.t.sunset.toLowerCase();
+}
+
+export function formatSun(event, offsetMin, L) {
+  const offset = offsetMin || 0;
+  if (offset === 0) {
+    return L.lang === "da" ? `Ved ${sunWord(event, L)}` : `At ${sunWord(event, L)}`;
+  }
+  const mins = Math.abs(offset);
+  const amount = mins % 60 === 0 && mins >= 60 ? `${mins / 60} ${L.lang === "da" ? "t" : "h"}` : `${mins} min`;
+  return `${amount} ${offset < 0 ? L.t.before : L.t.after} ${sunWord(event, L)}`;
+}
+
+export function formatPoint(point, hass, L) {
+  if (!point) return "";
+  if (point.kind === "fixed") return L.lang === "da" ? `Kl. ${point.at}` : `At ${point.at}`;
+  if (point.kind === "sun") return formatSun(point.event, point.offset_min, L);
+  if (point.kind === "entity") {
+    const base = L.lang === "da" ? `Tid fra ${entityName(hass, point.entity_id)}` : `Time from ${entityName(hass, point.entity_id)}`;
+    if (!point.offset_min) return base;
+    const sign = point.offset_min < 0 ? "−" : "+";
+    return `${base} ${sign}${Math.abs(point.offset_min)} min`;
+  }
+  return "";
+}
+
+function patternText(pattern, L) {
+  const { hours, minutes, seconds } = pattern;
+  const da = L.lang === "da";
+  const every = (n, unitDa, unitEn) => (da ? `Hver ${n}. ${unitDa}` : `Every ${n} ${unitEn}`);
+  if (typeof seconds === "string" && seconds.startsWith("/")) return every(seconds.slice(1), "sekund", "seconds");
+  if (typeof minutes === "string" && minutes.startsWith("/") && hours === "*") return every(minutes.slice(1), "minut", "minutes");
+  if (typeof hours === "string" && hours.startsWith("/") && Number.isInteger(minutes)) {
+    const at = String(minutes).padStart(2, "0");
+    return da ? `Hver ${hours.slice(1)}. time (kl. xx:${at})` : `Every ${hours.slice(1)} hours (at xx:${at})`;
+  }
+  if (hours === "*" && Number.isInteger(minutes)) {
+    const at = String(minutes).padStart(2, "0");
+    return da ? `Hver time kl. xx:${at}` : `Every hour at xx:${at}`;
+  }
+  if (minutes === "*") return da ? "Hvert minut" : "Every minute";
+  return da ? "Gentages efter et fast mønster" : "Repeats on a fixed pattern";
+}
+
+export function formatRule(rule, hass, L, withDays = true) {
+  const days = withDays && rule.days && rule.days.length < 7 ? `, ${formatDays(rule.days, L).toLowerCase()}` : "";
+  switch (rule.type) {
+    case "time":
+    case "sun":
+    case "entity":
+      return formatPoint(rule.start, hass, L) + days;
+    case "block":
+      return `${formatPoint(rule.start, hass, L)} → ${formatPoint(rule.end, hass, L).replace(/^Kl\. /, "kl. ")}${days}`;
+    case "pattern":
+      return patternText(rule.pattern, L) + days;
+    case "schedule": {
+      const lines = [];
+      for (let d = 0; d < 7; d++) {
+        const blocks = rule.blocks?.[d] || [];
+        if (blocks.length) lines.push(`${L.days.short[d]} ${blocks.map((b) => `${b.from}–${b.to}`).join(", ")}`);
+      }
+      return lines.join("\n") || "–";
+    }
+    default:
+      return rule.type;
+  }
+}
+
+export function formatCondition(cond, hass, L) {
+  const da = L.lang === "da";
+  const name = cond.entity_ids?.length ? cond.entity_ids.map((e) => entityName(hass, e)).join(", ") : "";
+  switch (cond.type) {
+    case "time": {
+      const parts = [];
+      if (cond.weekdays) parts.push(formatDays(cond.weekdays, L).toLowerCase());
+      if (cond.after && cond.before) parts.push(da ? `mellem ${cond.after} og ${cond.before}` : `between ${cond.after} and ${cond.before}`);
+      else if (cond.after) parts.push(da ? `efter ${cond.after}` : `after ${cond.after}`);
+      else if (cond.before) parts.push(da ? `før ${cond.before}` : `before ${cond.before}`);
+      return parts.join(", ") || (da ? "et tidsrum" : "a time window");
+    }
+    case "numeric_state":
+      if (cond.entity_ids?.[0] === "zone.home" && cond.above === 0) return L.t.condSomeoneHome.toLowerCase();
+      if (cond.entity_ids?.[0] === "zone.home" && cond.below === 1) return L.t.condNobodyHome.toLowerCase();
+      if (cond.below !== undefined && cond.above !== undefined)
+        return da ? `${name} er mellem ${cond.above} og ${cond.below}` : `${name} is between ${cond.above} and ${cond.below}`;
+      if (cond.below !== undefined) return da ? `${name} er under ${cond.below}` : `${name} is below ${cond.below}`;
+      return da ? `${name} er over ${cond.above}` : `${name} is above ${cond.above}`;
+    case "state":
+      return da ? `${name} er ${cond.state ?? "?"}` : `${name} is ${cond.state ?? "?"}`;
+    case "zone":
+      return da ? `${name} er i ${entityName(hass, cond.zone)}` : `${name} is in ${entityName(hass, cond.zone)}`;
+    case "sun":
+      return da ? "solen står rigtigt" : "the sun is in position";
+    case "template":
+      return da ? "en skabelon er sand" : "a template is true";
+    case "or":
+      return da ? "én af flere betingelser er opfyldt" : "one of several conditions is met";
+    case "not":
+      return da ? "en betingelse ikke er opfyldt" : "a condition is not met";
+    default:
+      return da ? `betingelsen "${cond.type}" er opfyldt` : `the "${cond.type}" condition is met`;
+  }
+}
+
+const VERBS = {
+  da: {
+    turn_on: "Tænd", turn_off: "Sluk", toggle: "Skift", open_cover: "Åbn", close_cover: "Luk",
+    set_cover_position: "Indstil", set_temperature: "Indstil temperatur for", set_hvac_mode: "Skift tilstand for",
+    "scene.turn_on": "Aktivér", "script.turn_on": "Kør", lock: "Lås", unlock: "Lås op", play_media: "Afspil på",
+    media_play: "Afspil", media_pause: "Pause", start: "Start", return_to_base: "Send hjem",
+    start_mowing: "Start", dock: "Send hjem", pause: "Sæt på pause", send_command: "Send kommando til",
+    select_option: "Vælg for", set_value: "Indstil", press: "Tryk på", reload: "Genindlæs",
+  },
+  en: {
+    turn_on: "Turn on", turn_off: "Turn off", toggle: "Toggle", open_cover: "Open", close_cover: "Close",
+    set_cover_position: "Set", set_temperature: "Set temperature for", set_hvac_mode: "Change mode for",
+    "scene.turn_on": "Activate", "script.turn_on": "Run", lock: "Lock", unlock: "Unlock", play_media: "Play on",
+    media_play: "Play", media_pause: "Pause", start: "Start", return_to_base: "Send home",
+    start_mowing: "Start", dock: "Dock", pause: "Pause", send_command: "Send a command to",
+    select_option: "Choose for", set_value: "Set", press: "Press", reload: "Reload",
+  },
+};
+
+export function formatAction(action, hass, L) {
+  const [domain, verb] = action.action.split(".");
+  const verbs = VERBS[L.lang];
+  const names = (action.entity_ids || []).map((e) => entityName(hass, e)).join(", ");
+  if (domain === "notify") return L.lang === "da" ? "Send en besked" : "Send a notification";
+  if (domain === "script" && verb !== "turn_on") return `${verbs["script.turn_on"]} ${entityName(hass, action.action)}`;
+  const word = verbs[action.action] || verbs[verb];
+  if (word) return names ? `${word} ${names}` : `${word} (${domain})`;
+  return names ? `${action.action} → ${names}` : action.action;
+}
+
+export function formatEventTrigger(trigger, hass, L) {
+  const da = L.lang === "da";
+  const name = trigger.entity_ids?.length ? trigger.entity_ids.map((e) => entityName(hass, e)).join(", ") : "";
+  switch (trigger.type) {
+    case "state":
+      if (trigger.to !== undefined) return da ? `Når ${name} skifter til ${trigger.to}` : `When ${name} changes to ${trigger.to}`;
+      return da ? `Når ${name} ændrer sig` : `When ${name} changes`;
+    case "numeric_state":
+      if (trigger.below !== undefined) return da ? `Når ${name} kommer under ${trigger.below}` : `When ${name} drops below ${trigger.below}`;
+      return da ? `Når ${name} kommer over ${trigger.above}` : `When ${name} rises above ${trigger.above}`;
+    case "homeassistant":
+      return trigger.event === "shutdown"
+        ? (da ? "Når Home Assistant lukker ned" : "When Home Assistant shuts down")
+        : (da ? "Når Home Assistant starter" : "When Home Assistant starts");
+    case "event":
+      return da ? `Ved hændelsen ${trigger.event_type ?? ""}` : `On the ${trigger.event_type ?? ""} event`;
+    case "zone":
+      return da
+        ? `Når ${name} ${trigger.event === "leave" ? "forlader" : "kommer til"} ${entityName(hass, trigger.zone)}`
+        : `When ${name} ${trigger.event === "leave" ? "leaves" : "enters"} ${entityName(hass, trigger.zone)}`;
+    case "mqtt":
+      return da ? `Ved MQTT-besked på ${trigger.topic ?? "?"}` : `On an MQTT message on ${trigger.topic ?? "?"}`;
+    case "device":
+      return da ? "Når en enhed melder noget" : "When a device reports something";
+    case "webhook":
+      return da ? "Når en webhook kaldes" : "When a webhook is called";
+    case "calendar":
+      return da ? "Ved en kalenderbegivenhed" : "On a calendar event";
+    case "template":
+      return da ? "Når en skabelon bliver sand" : "When a template becomes true";
+    case "tag":
+      return da ? "Når et tag scannes" : "When a tag is scanned";
+    case "conversation":
+      return da ? "Når du siger en bestemt sætning" : "When you say a certain sentence";
+    default:
+      return da ? `Ved ${trigger.type}` : `On ${trigger.type}`;
+  }
+}
+
+export function minutesToHHMM(min) {
+  const m = Math.max(0, Math.min(1440, Math.round(min)));
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+export function hhmmToMinutes(text) {
+  if (!text) return null;
+  const [h, m] = text.split(":").map(Number);
+  return h * 60 + m;
+}
+
+export function isoDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+// A Date whose local fields show the wall clock in Home Assistant's time zone,
+// so "now" and "today" match the times automations actually run at.
+export function nowInZone(timeZone) {
+  const now = new Date();
+  if (!timeZone) return now;
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+      })
+        .formatToParts(now)
+        .map((p) => [p.type, p.value])
+    );
+    return new Date(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  } catch (_err) {
+    return now;
+  }
+}
+
+export function addDays(date, n) {
+  const copy = new Date(date);
+  copy.setDate(copy.getDate() + n);
+  return copy;
+}
+
+export function mondayOf(date) {
+  const copy = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const weekday = (copy.getDay() + 6) % 7;
+  copy.setDate(copy.getDate() - weekday);
+  return copy;
+}
+
+export function weekdayIndex(date) {
+  return (date.getDay() + 6) % 7;
+}
+
+export function formatRelative(iso, L) {
+  if (!iso) return L.t.never;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return L.t.never;
+  const locale = L.lang === "da" ? "da-DK" : "en-GB";
+  return date.toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+// Device categories with the colors and round icons used on the timeline.
+// Colors follow the Homey Schedules palette (light, climate, covers, ...).
+export const CATEGORIES = {
+  light: { color: "#F0A913", icon: "mdi:lightbulb", da: "Lys", en: "Light" },
+  climate: { color: "#F37E00", icon: "mdi:thermometer", da: "Klima", en: "Climate" },
+  cover: { color: "#75B300", icon: "mdi:blinds-horizontal", da: "Vinduesafdækning", en: "Window covering" },
+  fan: { color: "#16AFA6", icon: "mdi:fan", da: "Ventilator", en: "Fan" },
+  plug: { color: "#B8197E", icon: "mdi:power-plug", da: "Stikkontakt", en: "Wall plug" },
+  mood: { color: "#6C5CE7", icon: "mdi:creation", da: "Stemning", en: "Mood" },
+  media: { color: "#007FF7", icon: "mdi:speaker", da: "Medie", en: "Media" },
+  garden: { color: "#2AA733", icon: "mdi:robot-mower", da: "Have og robot", en: "Garden and robot" },
+  security: { color: "#51AAFC", icon: "mdi:shield-home", da: "Sikkerhed", en: "Security" },
+  helper: { color: "#0045F7", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
+  advanced: { color: "#3C82F0", icon: "mdi:rocket-launch", da: "Avanceret", en: "Advanced" },
+};
+
+const DOMAIN_CATEGORY = {
+  light: "light",
+  switch: "plug",
+  input_boolean: "plug",
+  fan: "fan",
+  humidifier: "fan",
+  climate: "climate",
+  water_heater: "climate",
+  cover: "cover",
+  scene: "mood",
+  media_player: "media",
+  lawn_mower: "garden",
+  vacuum: "garden",
+  valve: "garden",
+  lock: "security",
+  alarm_control_panel: "security",
+  siren: "security",
+  camera: "security",
+};
+
+export function categoryForDomain(domain) {
+  return CATEGORIES[DOMAIN_CATEGORY[domain] || "advanced"];
+}
+
+export function categoryOf(item) {
+  if (item.kind === "schedule") return CATEGORIES.helper;
+  const domains = [];
+  if (item.model) domains.push(...item.model.targets.map((t) => t.entity_id.split(".")[0]));
+  for (const action of item.actions || []) {
+    domains.push(...(action.entity_ids || []).map((e) => e.split(".")[0]));
+    domains.push(action.action.split(".")[0]);
+  }
+  const known = domains.find((d) => DOMAIN_CATEGORY[d]);
+  return categoryForDomain(known);
+}
+
+export const SUN_COLORS = { sunrise: "#FF8400", sunset: "#7500FB" };
