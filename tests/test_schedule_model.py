@@ -68,6 +68,7 @@ def test_roundtrip(raw):
     back = from_automation(copy.deepcopy(config))
     assert back is not None
     overnight = back.pop("overnight")
+    back.pop("step_shifts")
     assert overnight == is_overnight(model)
     assert back == {**model, "id": AID}
 
@@ -256,6 +257,7 @@ def test_roundtrip_keeps_target_order(order):
     # that only acts in one phase has no fixed place relative to the others, so the
     # model order may differ, but it always rebuilds the same automation.)
     back.pop("overnight")
+    back.pop("step_shifts")
     assert to_automation(back, AID) == config
 
 
@@ -306,6 +308,7 @@ def test_end_conditions_roundtrip():
     back = from_automation(copy.deepcopy(config))
     assert back is not None
     back.pop("overnight")
+    back.pop("step_shifts")
     assert back == {**model, "id": AID}
 
 
@@ -342,3 +345,78 @@ def test_non_finite_numbers_are_rejected(bad):
     cond["conditions"][0]["value"] = bad
     with pytest.raises(vol.Invalid):
         validate_model(cond)
+
+
+DIMMED = {
+    **EVENING,
+    "targets": [
+        {"entity_id": "light.stue", "start": {"type": "on", "brightness": 100}, "end": {"type": "off"}},
+        {"entity_id": "switch.tv", "start": {"type": "none"}, "end": {"type": "none"}},
+    ],
+    "steps": [
+        {"at": {"type": "time", "time": "20:00"}, "actions": {"light.stue": {"type": "on", "brightness": 40}}},
+        {"at": {"type": "time", "time": "22:30"}, "actions": {"switch.tv": {"type": "off"}, "light.stue": {"type": "none"}}},
+    ],
+}
+
+
+def test_steps_roundtrip_and_shape():
+    model = validate_model(copy.deepcopy(DIMMED))
+    # "none" actions are dropped, and the order follows the targets.
+    assert model["steps"][1]["actions"] == {"switch.tv": {"type": "off"}}
+    config = to_automation(model, AID)
+    assert [t["id"] for t in config["triggers"]] == [
+        "hometable_start", "hometable_step_1", "hometable_step_2", "hometable_end"
+    ]
+    branches = config["actions"][0]["choose"]
+    assert branches[1]["sequence"] == [
+        {"action": "light.turn_on", "target": {"entity_id": "light.stue"}, "data": {"brightness_pct": 40}}
+    ]
+    assert branches[2]["conditions"][0] == {"condition": "trigger", "id": "hometable_step_2"}
+    back = from_automation(copy.deepcopy(config))
+    assert back is not None
+    assert back.pop("overnight") is False and back.pop("step_shifts") == [False, False]
+    assert back == {**model, "id": AID}
+
+
+def test_overnight_step_moves_to_the_next_day():
+    night = {
+        **copy.deepcopy(DIMMED),
+        "start": {"type": "time", "time": "22:00"},
+        "end": {"type": "time", "time": "06:00"},
+        "steps": [{"at": {"type": "time", "time": "01:00"}, "actions": {"light.stue": {"type": "on", "brightness": 10}}}],
+    }
+    model = validate_model(night)
+    config = to_automation(model, AID)
+    step_days = config["actions"][0]["choose"][1]["conditions"][1]["weekday"]
+    assert step_days == ["tue", "wed", "thu", "fri", "sat"]  # Mon-Fri evenings, the night after
+    back = from_automation(copy.deepcopy(config))
+    assert back["step_shifts"] == [True]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"end": None},
+        {"steps": [{"at": {"type": "time", "time": "23:30"}, "actions": {"light.stue": {"type": "off"}}}]},
+        {"steps": [{"at": {"type": "sun", "event": "sunset", "offset": -10}, "actions": {"light.stue": {"type": "off"}}}]},
+        {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {"light.other": {"type": "off"}}}]},
+        {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {}}]},
+        {"steps": [
+            {"at": {"type": "time", "time": "21:00"}, "actions": {"light.stue": {"type": "off"}}},
+            {"at": {"type": "time", "time": "20:00"}, "actions": {"light.stue": {"type": "on"}}},
+        ]},
+        {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {"switch.tv": {"type": "on", "brightness": 5}}}]},
+    ],
+    ids=["no-end", "after-end", "at-start", "unknown-device", "does-nothing", "out-of-order", "brightness-on-switch"],
+)
+def test_invalid_steps(change):
+    with pytest.raises(vol.Invalid):
+        validate_model({**copy.deepcopy(DIMMED), **change})
+
+
+def test_hand_edited_step_is_not_managed():
+    model = validate_model(copy.deepcopy(DIMMED))
+    config = to_automation(model, AID)
+    config["actions"][0]["choose"][1]["sequence"][0]["data"]["transition"] = 5
+    assert from_automation(config) is None

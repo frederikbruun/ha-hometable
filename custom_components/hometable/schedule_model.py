@@ -22,8 +22,10 @@ import voluptuous as vol
 from .const import (
     MANAGED_DESCRIPTION,
     MANAGED_ID_PREFIX,
+    MAX_STEPS,
     TRIGGER_ID_END,
     TRIGGER_ID_START,
+    TRIGGER_ID_STEP,
     WEEKDAYS,
 )
 from .parser import TimePoint, TimeRule, as_list, parse_offset, parse_time
@@ -164,6 +166,16 @@ CONDITION_SCHEMA = _by_type({
     **_NUMERIC_CONDITION,
 })
 
+STEP_SCHEMA = vol.Schema(
+    {
+        vol.Required("at"): POINT_SCHEMA,
+        # What each device does at this step; devices left out do nothing.
+        vol.Optional("actions", default=dict): vol.All(
+            {vol.Match(ENTITY_RE): ACTION_SCHEMA}, vol.Length(max=30)
+        ),
+    }
+)
+
 TARGET_SCHEMA = vol.Schema(
     {
         vol.Required("entity_id"): _entity_id,
@@ -228,10 +240,47 @@ MODEL_SCHEMA = vol.All(
             vol.Required("targets"): vol.All(
                 [TARGET_SCHEMA], vol.Length(min=1, max=30), _unique_targets
             ),
+            vol.Optional("steps", default=list): vol.All([STEP_SCHEMA], vol.Length(max=MAX_STEPS)),
         }
     ),
     _check_target_actions,
+    lambda model: _check_steps(model),
 )
+
+
+def _check_action(entity_id: str, action: dict[str, Any]) -> None:
+    domain = entity_id.split(".", 1)[0]
+    if action["type"] not in DOMAIN_ACTIONS[domain]:
+        raise vol.Invalid(f"{entity_id}: '{action['type']}' is not possible for {domain}")
+    if action["type"] == "on" and domain != "light" and len(action) > 1:
+        raise vol.Invalid(f"{entity_id}: brightness/color only for lights")
+
+
+def _check_steps(model: dict[str, Any]) -> dict[str, Any]:
+    """Steps need an end, only use the schedule's devices, and do something."""
+    if not model["steps"]:
+        return model
+    if model["end"] is None:
+        raise vol.Invalid("steps need an end time")
+    order = [t["entity_id"] for t in model["targets"]]
+    points = [model["start"], model["end"]]
+    for step in model["steps"]:
+        for entity_id, action in step["actions"].items():
+            if entity_id not in order:
+                raise vol.Invalid(f"{entity_id}: add the device to the schedule first")
+            _check_action(entity_id, action)
+        # Doing nothing is the same as leaving the device out; keep the model order.
+        step["actions"] = {
+            e: step["actions"][e] for e in order if e in step["actions"] and step["actions"][e]["type"] != "none"
+        }
+        if not step["actions"]:
+            raise vol.Invalid("each step must change at least one device")
+        if step["at"] in points:
+            raise vol.Invalid("two events are at the same time")
+        points.append(step["at"])
+    if not steps_in_order(model):
+        raise vol.Invalid("steps must come between the start and the end, in order")
+    return model
 
 
 def validate_model(model: Any) -> dict[str, Any]:
@@ -371,6 +420,34 @@ def is_overnight(model: dict[str, Any], sun_minutes: MinuteResolver | None = Non
     )
 
 
+def _after_start(model: dict[str, Any], point: dict[str, Any], sun_minutes: MinuteResolver | None) -> int:
+    """Minutes from the start to a point, going forward around midnight."""
+    return (point_minutes(point, sun_minutes) - point_minutes(model["start"], sun_minutes)) % (24 * 60)
+
+
+def steps_in_order(model: dict[str, Any], sun_minutes: MinuteResolver | None = None) -> bool:
+    """True if start, the steps and the end follow each other within one cycle."""
+    if not model.get("steps"):
+        return True
+    offsets = [_after_start(model, step["at"], sun_minutes) for step in model["steps"]]
+    end = _after_start(model, model["end"], sun_minutes) or 24 * 60
+    return all(a < b for a, b in zip([0, *offsets], [*offsets, end], strict=True))
+
+
+def step_shifts(model: dict[str, Any], sun_minutes: MinuteResolver | None = None) -> list[bool]:
+    """For each step, whether it falls on the day after the start (past midnight)."""
+    start = point_minutes(model["start"], sun_minutes)
+    return [point_minutes(step["at"], sun_minutes) < start for step in model.get("steps", [])]
+
+
+def step_shifts_over_year(
+    model: dict[str, Any], resolvers: list[MinuteResolver]
+) -> list[bool] | None:
+    """Step day shifts that hold all year, None if one changes with the season."""
+    answers = {tuple(step_shifts(model, resolver)) for resolver in resolvers}
+    return list(answers.pop()) if len(answers) == 1 else None
+
+
 def overnight_over_year(
     model: dict[str, Any], resolvers: list[MinuteResolver]
 ) -> bool | None:
@@ -393,7 +470,7 @@ def points_stay_within_day(
     "sunset + 3 h" that lands after midnight would be checked against the next
     day and silently skipped.
     """
-    for point in (model["start"], model["end"]):
+    for point in (model["start"], model["end"], *(step["at"] for step in model.get("steps", []))):
         if point is None or point["type"] != "sun":
             continue
         for resolver in resolvers:
@@ -407,11 +484,15 @@ def to_automation(
     automation_id: str,
     *,
     overnight: bool | None = None,
+    shifts: list[bool] | None = None,
     sun_minutes: MinuteResolver | None = None,
 ) -> dict[str, Any]:
     """Build the automation config for a validated model."""
     if overnight is None:
         overnight = is_overnight(model, sun_minutes)
+    steps = model.get("steps") or []
+    if shifts is None:
+        shifts = step_shifts(model, sun_minutes)
     triggers = [_point_trigger(model["start"], TRIGGER_ID_START)]
     start_sequence = [
         call
@@ -428,6 +509,24 @@ def to_automation(
             "sequence": start_sequence,
         }
     ]
+    for number, (step, shifted) in enumerate(zip(steps, shifts, strict=True), start=1):
+        trigger_id = TRIGGER_ID_STEP.format(number)
+        triggers.append(_point_trigger(step["at"], trigger_id))
+        options.append(
+            {
+                "conditions": [
+                    {"condition": "trigger", "id": trigger_id},
+                    *_weekday_condition(shift_days(model["days"]) if shifted else list(model["days"])),
+                    # A step belongs to the running schedule, so it has the start's conditions.
+                    *(condition_config(c) for c in model["conditions"]),
+                ],
+                "sequence": [
+                    call
+                    for entity_id, action in step["actions"].items()
+                    if (call := _service_call(entity_id, action)) is not None
+                ],
+            }
+        )
     if model["end"] is not None:
         triggers.append(_point_trigger(model["end"], TRIGGER_ID_END))
         end_days = shift_days(model["days"]) if overnight else list(model["days"])
@@ -585,37 +684,64 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     try:
         triggers = as_list(config.get("triggers", config.get("trigger")))
-        _expect(1 <= len(triggers) <= 2)
+        _expect(1 <= len(triggers) <= 2 + MAX_STEPS)
         start = _read_point(triggers[0], TRIGGER_ID_START)
-        end = _read_point(triggers[1], TRIGGER_ID_END) if len(triggers) == 2 else None
+        has_end = len(triggers) > 1 and isinstance(triggers[-1], dict) and triggers[-1].get("id") == TRIGGER_ID_END
+        end = _read_point(triggers[-1], TRIGGER_ID_END) if has_end else None
+        step_triggers = triggers[1:-1] if has_end else triggers[1:]
+        step_points = [
+            _read_point(trigger, TRIGGER_ID_STEP.format(number))
+            for number, trigger in enumerate(step_triggers, start=1)
+        ]
         _expect(not as_list(config.get("conditions", config.get("condition"))))
         actions = as_list(config.get("actions", config.get("action")))
         _expect(len(actions) == 1 and isinstance(actions[0], dict))
         options = as_list(actions[0].get("choose"))
-        _expect(len(options) == (2 if end else 1) and set(actions[0]) == {"choose"})
+        _expect(len(options) == len(triggers) and set(actions[0]) == {"choose"})
 
         days, extra = _split_branch(options[0], TRIGGER_ID_START)
         conditions = [_read_condition(c) for c in extra]
         targets: dict[str, dict[str, Any]] = {}
-        start_order: list[str] = []
-        end_order: list[str] = []
+        orders: list[list[str]] = [[]]
         for call in as_list(options[0].get("sequence")):
             entity_id, action = _read_action(call)
             _expect(entity_id not in targets)
             targets[entity_id] = {"entity_id": entity_id, "start": action, "end": {"type": "none"}}
-            start_order.append(entity_id)
+            orders[0].append(entity_id)
+
+        steps = []
+        shifts = []
+        for number, (point, option) in enumerate(zip(step_points, options[1:], strict=False), start=1):
+            step_days, step_extra = _split_branch(option, TRIGGER_ID_STEP.format(number))
+            _expect(step_extra == extra)
+            shifted = sorted(step_days, key=WEEKDAYS.index) != sorted(days, key=WEEKDAYS.index)
+            _expect(not shifted or set(step_days) == set(shift_days(days)))
+            shifts.append(shifted)
+            step_actions: dict[str, Any] = {}
+            orders.append([])
+            for call in as_list(option.get("sequence")):
+                entity_id, action = _read_action(call)
+                _expect(entity_id not in step_actions)
+                step_actions[entity_id] = action
+                targets.setdefault(
+                    entity_id,
+                    {"entity_id": entity_id, "start": {"type": "none"}, "end": {"type": "none"}},
+                )
+                orders[-1].append(entity_id)
+            steps.append({"at": point, "actions": step_actions})
 
         overnight = False
         end_conditions = False
         if end is not None:
-            end_days, end_extra = _split_branch(options[1], TRIGGER_ID_END)
+            end_days, end_extra = _split_branch(options[-1], TRIGGER_ID_END)
             # The end either has no extra conditions or exactly the start's.
             end_conditions = bool(end_extra)
             _expect(not end_extra or end_extra == extra)
             if sorted(end_days, key=WEEKDAYS.index) != sorted(days, key=WEEKDAYS.index):
                 _expect(set(end_days) == set(shift_days(days)))
                 overnight = True
-            for call in as_list(options[1].get("sequence")):
+            orders.append([])
+            for call in as_list(options[-1].get("sequence")):
                 entity_id, action = _read_action(call)
                 target = targets.setdefault(
                     entity_id,
@@ -623,8 +749,11 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 )
                 _expect(target["end"] == {"type": "none"})
                 target["end"] = action
-                end_order.append(entity_id)
+                orders[-1].append(entity_id)
 
+        order: list[str] = []
+        for part in orders:
+            order = merge_orders(order, part)
         model = validate_model(
             {
                 "id": config["id"],
@@ -634,16 +763,18 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 "end": end,
                 "conditions": conditions,
                 "end_conditions": end_conditions,
-                "targets": [targets[e] for e in merge_orders(start_order, end_order)],
+                "targets": [targets[e] for e in order],
+                "steps": steps,
             }
         )
         # Strict check: regenerate and compare so hand edits are never lost.
-        rebuilt = to_automation(model, config["id"], overnight=overnight)
+        rebuilt = to_automation(model, config["id"], overnight=overnight, shifts=shifts)
         for key in ("triggers", "actions", "mode", "description"):
             _expect(_canonical(config.get(key, config.get(key.rstrip("s")))) == _canonical(rebuilt[key]))
     except (_NotManaged, vol.Invalid, KeyError, ValueError, TypeError, AttributeError):
         return None
     model["overnight"] = overnight
+    model["step_shifts"] = shifts
     return model
 
 
@@ -680,6 +811,23 @@ def _time_point(point: dict[str, Any]) -> TimePoint:
         at = parse_time(point["time"])
         return TimePoint("fixed", at=at)
     return TimePoint("sun", event=point["event"], offset=timedelta(minutes=point.get("offset", 0)))
+
+
+def step_rules(model: dict[str, Any]) -> list[TimeRule]:
+    """A point rule per step, on the day it actually happens."""
+    shifts = model.get("step_shifts") or step_shifts(model)
+    rules = []
+    for step, shifted in zip(model.get("steps") or [], shifts, strict=False):
+        days = shift_days(model["days"]) if shifted else model["days"]
+        point = _time_point(step["at"])
+        rules.append(
+            TimeRule(
+                "time" if point.kind == "fixed" else "sun",
+                start=point,
+                weekdays=frozenset(WEEKDAYS.index(d) for d in days),
+            )
+        )
+    return rules
 
 
 def model_rule(model: dict[str, Any]) -> TimeRule:
