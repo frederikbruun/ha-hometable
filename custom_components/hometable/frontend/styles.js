@@ -1,27 +1,27 @@
 import { css } from "./lit.js";
 
-// Shared tokens. Light mode uses the Homey Schedules look: a soft lavender-grey
-// page, white rounded cards, thin grey tracks and a blue selection color.
+// Shared tokens. Light mode uses the Homey Schedules layout: a neutral grey page,
+// white rounded cards, thin grey tracks and a blue selection color.
 // Dark mode follows Home Assistant's theme variables.
 export const tokens = css`
   :host {
-    --tp-bg: #f4f4fa;
+    --tp-bg: #f4f6f8;
     --tp-surface: #ffffff;
     --tp-text: #1c1c1c;
-    --tp-muted: #6b6b75;
-    --tp-line: #eaeaf1;
-    --tp-track: #eaeaf1;
-    --tp-field: #f4f4fa;
-    /* Fill behind white text (5.2:1), and accent used as text on the surface. */
-    --tp-accent: #0069d9;
-    --tp-accent-ink: #0069d9;
-    --tp-on: #3fc400;
-    --tp-sunrise: #ff8400;
-    --tp-sunset: #7500fb;
+    --tp-muted: #646972;
+    --tp-line: #e7eaee;
+    --tp-track: #e7eaee;
+    --tp-field: #f4f6f8;
+    /* Fill behind white text (5.0:1), and accent used as text on the surface. */
+    --tp-accent: #1d6bde;
+    --tp-accent-ink: #1d6bde;
+    --tp-on: #41ba5d;
+    --tp-sunrise: #f48e1f;
+    --tp-sunset: #8151db;
     --tp-now: #93939a;
     --tp-error: #b42318;
     --tp-danger-fill: #c62828;
-    --tp-night: rgba(40, 40, 80, 0.05);
+    --tp-night: rgba(30, 40, 60, 0.05);
     --tp-shadow: 0 1px 2px rgba(20, 20, 50, 0.04), 0 4px 18px rgba(20, 20, 50, 0.07);
     --tp-radius: 14px;
     --tp-label-width: 260px;
@@ -37,7 +37,7 @@ export const tokens = css`
     --tp-track: color-mix(in srgb, var(--tp-text) 14%, transparent);
     --tp-field: color-mix(in srgb, var(--tp-text) 7%, transparent);
     --tp-now: color-mix(in srgb, var(--tp-text) 55%, transparent);
-    --tp-accent-ink: #5aa9ff;
+    --tp-accent-ink: #65a7fa;
     --tp-error: #ff8a80;
     --tp-night: rgba(0, 0, 0, 0.22);
     --tp-shadow: none;
@@ -127,7 +127,7 @@ export const tokens = css`
     height: 40px;
     border-radius: 50%;
     background: var(--c);
-    /* Set by catStyle(): white or near-black, whichever reads better on --c. */
+    /* Set by catStyle(): white, or near-black on light yellows. */
     color: var(--on, #fff);
   }
   .cat ha-icon {

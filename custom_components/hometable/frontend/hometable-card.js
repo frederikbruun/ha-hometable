@@ -3,7 +3,7 @@
 // decides how much it may show.
 
 import { LitElement, html, css, nothing } from "./lit.js";
-import { categoryForDomain, catStyle, entityName } from "./format.js";
+import { COLORS, categoryForDomain, catStyle, entityName } from "./format.js";
 
 const STRINGS = {
   da: {
@@ -68,7 +68,7 @@ function strings(hass) {
 }
 
 function colorFor(domain) {
-  if (domain === "schedule") return "#334155";
+  if (domain === "schedule") return COLORS.slate;
   return categoryForDomain(domain).color;
 }
 
@@ -300,7 +300,7 @@ class HometableCard extends LitElement {
       background: linear-gradient(
         to right,
         color-mix(in srgb, var(--primary-text-color) 9%, transparent) var(--sr, 25%),
-        color-mix(in srgb, #ffb547 20%, transparent) var(--sr, 25%) var(--ss, 75%),
+        color-mix(in srgb, #f5ae39 20%, transparent) var(--sr, 25%) var(--ss, 75%),
         color-mix(in srgb, var(--primary-text-color) 9%, transparent) var(--ss, 75%)
       );
     }
