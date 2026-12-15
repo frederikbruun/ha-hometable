@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -13,7 +13,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
-from .const import MAX_DAYS, MAX_YEARS_AWAY
+from .const import DOMAIN, MAX_DAYS, MAX_YEARS_AWAY
+from .pause import ALL, MAX_DAYS_AHEAD, day_start
 from .scheduler_import import convert, find_schedule
 from .overview import (
     AUTOMATION_DOMAIN,
@@ -28,6 +29,8 @@ from .schedule_model import (
     end_service_calls,
     from_automation,
     new_id,
+    step_shifts_over_year,
+    steps_in_order,
     overnight_over_year,
     points_stay_within_day,
     to_automation,
@@ -44,6 +47,10 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_check)
     websocket_api.async_register_command(hass, ws_conflicts)
     websocket_api.async_register_command(hass, ws_scheduler_convert)
+    websocket_api.async_register_command(hass, ws_pause_list)
+    websocket_api.async_register_command(hass, ws_pause_set)
+    websocket_api.async_register_command(hass, ws_pause_delete)
+    websocket_api.async_register_command(hass, ws_pause_release)
 
 
 def _near_today(value: Any) -> date:
@@ -133,6 +140,84 @@ def ws_scheduler_convert(
     connection.send_result(msg["id"], result)
 
 
+def _pauses(hass: HomeAssistant) -> Any:
+    return hass.data[DOMAIN]["pauses"]
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hometable/pause/list"})
+@websocket_api.require_admin
+@callback
+def ws_pause_list(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Current and planned pauses."""
+    manager = _pauses(hass)
+    connection.send_result(msg["id"], {"pauses": manager.as_list(), "vacation": manager.vacation_on})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hometable/pause/set",
+        vol.Optional("pause_id"): vol.All(str, vol.Length(min=1, max=40)),
+        vol.Required("targets"): vol.Any(ALL, vol.All([cv.entity_id], vol.Length(min=1, max=500))),
+        # Either a number of days from now, or a range of whole days.
+        vol.Exclusive("days", "when"): vol.All(vol.Coerce(int), vol.Range(min=1, max=365)),
+        vol.Exclusive("start_date", "when"): cv.date,
+        vol.Optional("end_date"): cv.date,
+        vol.Optional("reason", default=""): vol.All(str, vol.Length(max=100)),
+        vol.Optional("reset", default=True): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_pause_set(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Create or change a pause."""
+    now = dt_util.utcnow()
+    today = dt_util.now().date()
+    if "days" in msg:
+        start, end = now, now + timedelta(days=msg["days"])
+    elif "start_date" in msg and "end_date" in msg:
+        first, last = msg["start_date"], msg["end_date"]
+        if last < first or last < today or (last - today).days > MAX_DAYS_AHEAD:
+            connection.send_error(msg["id"], "invalid_dates", "Choose an end on or after the start, within a year.")
+            return
+        start, end = day_start(first), day_start(last + timedelta(days=1))
+    else:
+        connection.send_error(msg["id"], "invalid_dates", "Give days, or a start and end date.")
+        return
+    pause = await _pauses(hass).async_set(
+        msg["targets"], start, end, msg["reason"], msg["reset"], msg.get("pause_id")
+    )
+    connection.send_result(msg["id"], pause)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hometable/pause/delete", vol.Required("pause_id"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_pause_delete(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """End or cancel a pause; what it switched off is switched back on."""
+    connection.send_result(msg["id"], {"deleted": await _pauses(hass).async_delete(msg["pause_id"])})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hometable/pause/release", vol.Required("entity_id"): cv.entity_id}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_pause_release(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Resume one automation now, leaving the rest of its pause as it is."""
+    await _pauses(hass).async_release(msg["entity_id"])
+    connection.send_result(msg["id"], {})
+
+
 def _humanize(err: vol.Invalid) -> str:
     path = " → ".join(str(p) for p in err.path)
     return f"{path}: {err.msg}" if path else str(err.msg)
@@ -142,6 +227,7 @@ def _validated(connection: websocket_api.ActiveConnection, msg: dict[str, Any]) 
     """The validated editor model, or None after sending the error."""
     raw = dict(msg["model"])
     raw.pop("overnight", None)
+    raw.pop("step_shifts", None)
     try:
         return validate_model(raw)
     except vol.MultipleInvalid as err:
@@ -225,7 +311,26 @@ def ws_build(
             "during the year. Use a fixed time for the start or the end.",
         )
         return
-    config = to_automation(model, automation_id, overnight=overnight)
+    shifts = None
+    if model["steps"]:
+        if not all(steps_in_order(model, resolver) for resolver in year):
+            connection.send_error(
+                msg["id"],
+                "steps_order",
+                "Because of the sun, a step is not always between the start and the end "
+                "during the year. Use fixed times.",
+            )
+            return
+        shifts = step_shifts_over_year(model, year)
+        if shifts is None:
+            connection.send_error(
+                msg["id"],
+                "ambiguous_overnight",
+                "Because of the sun, a step is sometimes before and sometimes after midnight "
+                "during the year. Use a fixed time for it.",
+            )
+            return
+    config = to_automation(model, automation_id, overnight=overnight, shifts=shifts)
     connection.send_result(
         msg["id"],
         {

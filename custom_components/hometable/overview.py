@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .conflicts import device_entities, find_conflicts
 from .const import (
+    DOMAIN,
     MAX_OCCURRENCES_PER_ITEM,
     MAX_OCCURRENCES_TOTAL,
     MAX_RULES_PER_ITEM,
@@ -32,7 +33,9 @@ from .schedule_model import (
     condition_config,
     from_automation,
     is_managed_id,
+    end_service_calls,
     model_rule,
+    step_rules,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -146,6 +149,30 @@ def fingerprint(raw_config: Any) -> str | None:
     return hashlib.sha256(data.encode()).hexdigest()[:16]
 
 
+def _mark_paused(hass: HomeAssistant, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flag occurrences that fall in a pause, and automations Hometable paused.
+
+    Returns the pauses for the panel.
+    """
+    manager = hass.data.get(DOMAIN, {}).get("pauses")
+    if manager is None:
+        return []
+    zone = dt_util.get_default_time_zone()
+    for item in items:
+        if item["kind"] != "automation":
+            continue
+        item["paused_until"] = manager.paused_until(item["entity_id"])
+        if not manager.pauses:
+            continue
+        for occ in item["occurrences"]:
+            moment = datetime.combine(
+                date.fromisoformat(occ["date"]), time(occ["start_min"] // 60, occ["start_min"] % 60), tzinfo=zone
+            )
+            if manager.covers(item["entity_id"], dt_util.as_utc(moment)):
+                occ["paused"] = True
+    return manager.as_list()
+
+
 def unique_rules(rules: list[TimeRule]) -> list[TimeRule]:
     """Drop duplicate rules (same times and days) and cap how many are kept."""
     seen: set[str] = set()
@@ -203,6 +230,12 @@ def _automation_item(
     area_id, area_name = _area(hass, entity.entity_id)
     attributes = state.attributes if state else {}
     last = attributes.get("last_triggered")
+    occurrences = expand_rules(rules, window, start, days, resolvers)
+    if model is not None:
+        # Steps are markers inside the block; "step" tells which one.
+        for index, rule in enumerate(step_rules(model)):
+            for occ in expand_rules([rule], None, start, days, resolvers):
+                occurrences.append({**occ, "kind": "step", "rule": 0, "step": index})
     return {
         "key": entity.entity_id,
         "kind": "automation",
@@ -219,7 +252,7 @@ def _automation_item(
         "last_triggered": last.isoformat() if isinstance(last, datetime) else last,
         "timed": bool(rules),
         "rules": [rule.as_dict() for rule in rules],
-        "occurrences": expand_rules(rules, window, start, days, resolvers),
+        "occurrences": occurrences,
         "conditions": conditions,
         "conditional": conditional,
         "actions": parsed.actions,
@@ -321,7 +354,8 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         limit = max(min(budget, MAX_OCCURRENCES_PER_ITEM), 0)
         item["occurrences"], item["truncated"] = _capped(item["occurrences"], limit)
         budget -= len(item["occurrences"])
-    conflicts = find_conflicts(items)
+    pauses = _mark_paused(hass, items)
+    conflicts = find_conflicts([i for i in items if not i.get("paused_until")])
     for item in items:
         item["conflicts"] = conflicts.get(item["key"], [])
     return {
@@ -331,6 +365,7 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         "days": days,
         "sun": sun,
         "items": items,
+        "pauses": pauses,
         "truncated": any(item["truncated"] for item in items),
     }
 
@@ -359,3 +394,34 @@ def conflicts_for_model(
         ),
     }
     return find_conflicts([draft, *others]).get("__draft__", [])
+
+
+def timed_automation_ids(hass: HomeAssistant) -> list[str]:
+    """Entity ids of automations that run at times we can see (what a vacation pauses)."""
+    component = _components(hass).get(AUTOMATION_DOMAIN)
+    if component is None:
+        return []
+    ids = []
+    for entity in list(component.entities):
+        raw = getattr(entity, "raw_config", None)
+        if (is_managed_id(entity.unique_id) and from_automation(raw)) or parse_automation(raw).rules:
+            ids.append(entity.entity_id)
+    return ids
+
+
+async def async_reset_running(hass: HomeAssistant, entity_ids: list[str]) -> None:
+    """Run the end actions of Hometable schedules that are in their block right now."""
+    component = _components(hass).get(AUTOMATION_DOMAIN)
+    if component is None:
+        return
+    for entity in list(component.entities):
+        if entity.entity_id not in entity_ids:
+            continue
+        model = from_automation(getattr(entity, "raw_config", None))
+        if model is None or not is_active_now(hass, model):
+            continue
+        for call in end_service_calls(model):
+            domain, service = call["action"].split(".", 1)
+            await hass.services.async_call(
+                domain, service, call.get("data"), blocking=True, target=call["target"]
+            )
