@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
+import math
 import re
 import secrets
 from typing import Any
@@ -102,6 +103,14 @@ POINT_SCHEMA = _by_type({
     ),
 })
 
+def _finite(value: Any) -> float:
+    """A real number: NaN and infinity would end up in automations.yaml."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise vol.Invalid("must be a finite number")
+    return number
+
+
 _SIMPLE_ACTION = {
     kind: vol.Schema({vol.Required("type"): kind})
     for kind in ("off", "open", "close", "activate", "none")
@@ -125,9 +134,7 @@ ACTION_SCHEMA = _by_type({
         {
             vol.Required("type"): "temperature",
             # Wide enough for both °C and °F; the thermostat enforces its own limits.
-            vol.Required("temperature"): vol.All(
-                vol.Coerce(float), vol.Range(min=4, max=95)
-            ),
+            vol.Required("temperature"): vol.All(_finite, vol.Range(min=4, max=95)),
         }
     ),
 })
@@ -137,7 +144,9 @@ _NUMERIC_CONDITION = {
         {
             vol.Required("type"): kind,
             vol.Required("entity_id"): vol.Match(ENTITY_RE),
-            vol.Required("value"): vol.Coerce(float),
+            vol.Required("value"): vol.All(
+                _finite, vol.Range(min=-1_000_000, max=1_000_000)
+            ),
         }
     )
     for kind in ("below", "above")
@@ -193,6 +202,10 @@ def _check_target_actions(model: dict[str, Any]) -> dict[str, Any]:
             raise vol.Invalid("end actions need an end time")
     if all(t["start"]["type"] == "none" for t in model["targets"]):
         raise vol.Invalid("at least one device must do something at the start")
+    if model["end"] is not None and model["end"] == model["start"]:
+        raise vol.Invalid("start and end are the same time")
+    if model["end"] is None or not model["conditions"]:
+        model["end_conditions"] = False
     return model
 
 
@@ -209,6 +222,9 @@ MODEL_SCHEMA = vol.All(
             vol.Optional("conditions", default=list): vol.All(
                 [CONDITION_SCHEMA], vol.Length(max=10)
             ),
+            # False: the conditions only gate the start, and the default state is
+            # always restored. True: the end is skipped too when they are not met.
+            vol.Optional("end_conditions", default=False): bool,
             vol.Required("targets"): vol.All(
                 [TARGET_SCHEMA], vol.Length(min=1, max=30), _unique_targets
             ),
@@ -288,6 +304,20 @@ def _service_call(entity_id: str, action: dict[str, Any]) -> dict[str, Any] | No
     return call
 
 
+def end_service_calls(
+    model: dict[str, Any], entity_ids: set[str] | None = None
+) -> list[dict[str, Any]]:
+    """The validated service calls of a schedule's end (default state)."""
+    calls = []
+    for target in model["targets"]:
+        if entity_ids is not None and target["entity_id"] not in entity_ids:
+            continue
+        call = _service_call(target["entity_id"], target["end"])
+        if call is not None:
+            calls.append(call)
+    return calls
+
+
 def condition_config(condition: dict[str, Any]) -> dict[str, Any]:
     kind = condition["type"]
     if kind == "someone_home":
@@ -354,6 +384,24 @@ def overnight_over_year(
     return answers.pop() if len(answers) == 1 else None
 
 
+def points_stay_within_day(
+    model: dict[str, Any], resolvers: list[MinuteResolver]
+) -> bool:
+    """False if a sun time plus its offset leaves 00:00-24:00 on any sampled day.
+
+    Home Assistant checks the weekday when the trigger fires, so a start at
+    "sunset + 3 h" that lands after midnight would be checked against the next
+    day and silently skipped.
+    """
+    for point in (model["start"], model["end"]):
+        if point is None or point["type"] != "sun":
+            continue
+        for resolver in resolvers:
+            if not 0 <= point_minutes(point, resolver) < 24 * 60:
+                return False
+    return True
+
+
 def to_automation(
     model: dict[str, Any],
     automation_id: str,
@@ -388,6 +436,10 @@ def to_automation(
                 "conditions": [
                     {"condition": "trigger", "id": TRIGGER_ID_END},
                     *_weekday_condition(end_days),
+                    *(
+                        condition_config(c)
+                        for c in (model["conditions"] if model["end_conditions"] else [])
+                    ),
                 ],
                 "sequence": [
                     call
@@ -411,6 +463,35 @@ def to_automation(
 # ---------------------------------------------------------------------------
 # Automation -> model
 # ---------------------------------------------------------------------------
+
+
+def merge_orders(first: list[str], second: list[str]) -> list[str]:
+    """One order that keeps the relative order of both lists.
+
+    The start and end sequences are each the targets in model order, minus the
+    ones that do nothing in that phase, so both are subsequences of the order
+    the user chose. Merging them recovers an order that rebuilds both exactly.
+    """
+    result: list[str] = []
+    i = j = 0
+    while i < len(first) or j < len(second):
+        if i < len(first) and first[i] in result:
+            i += 1
+        elif j < len(second) and second[j] in result:
+            j += 1
+        elif i < len(first) and (j >= len(second) or first[i] not in second[j:]):
+            result.append(first[i])
+            i += 1
+        elif j < len(second) and (i >= len(first) or second[j] not in first[i:]):
+            result.append(second[j])
+            j += 1
+        else:
+            # Both heads are still ahead in the other list. For orders that came
+            # from one list they are the same entity; otherwise the strict
+            # comparison afterwards rejects the automation.
+            result.append(first[i])
+            i += 1
+    return result
 
 
 class _NotManaged(Exception):
@@ -516,15 +597,21 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
         days, extra = _split_branch(options[0], TRIGGER_ID_START)
         conditions = [_read_condition(c) for c in extra]
         targets: dict[str, dict[str, Any]] = {}
+        start_order: list[str] = []
+        end_order: list[str] = []
         for call in as_list(options[0].get("sequence")):
             entity_id, action = _read_action(call)
             _expect(entity_id not in targets)
             targets[entity_id] = {"entity_id": entity_id, "start": action, "end": {"type": "none"}}
+            start_order.append(entity_id)
 
         overnight = False
+        end_conditions = False
         if end is not None:
             end_days, end_extra = _split_branch(options[1], TRIGGER_ID_END)
-            _expect(not end_extra)
+            # The end either has no extra conditions or exactly the start's.
+            end_conditions = bool(end_extra)
+            _expect(not end_extra or end_extra == extra)
             if sorted(end_days, key=WEEKDAYS.index) != sorted(days, key=WEEKDAYS.index):
                 _expect(set(end_days) == set(shift_days(days)))
                 overnight = True
@@ -536,6 +623,7 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 )
                 _expect(target["end"] == {"type": "none"})
                 target["end"] = action
+                end_order.append(entity_id)
 
         model = validate_model(
             {
@@ -545,7 +633,8 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 "start": start,
                 "end": end,
                 "conditions": conditions,
-                "targets": list(targets.values()),
+                "end_conditions": end_conditions,
+                "targets": [targets[e] for e in merge_orders(start_order, end_order)],
             }
         )
         # Strict check: regenerate and compare so hand edits are never lost.

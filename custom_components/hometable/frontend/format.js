@@ -29,6 +29,32 @@ export function formatSun(event, offsetMin, L) {
   return `${amount} ${offset < 0 ? L.t.before : L.t.after} ${sunWord(event, L)}`;
 }
 
+/** "-01:00:00", "00:30" or seconds -> minutes. */
+function offsetToMinutes(value) {
+  if (typeof value === "number") return Math.round(value / 60);
+  if (typeof value !== "string") return 0;
+  const match = /^(-)?(\d+):(\d+)(?::(\d+))?$/.exec(value.trim());
+  if (!match) return 0;
+  const minutes = Number(match[2]) * 60 + Number(match[3]) + Math.round(Number(match[4] || 0) / 60);
+  return match[1] ? -minutes : minutes;
+}
+
+function sunCondition(cond, L) {
+  const da = L.lang === "da";
+  const point = (event, offset) => {
+    const minutes = offsetToMinutes(offset);
+    if (!minutes) return sunWord(event, L);
+    const mins = Math.abs(minutes);
+    const amount = mins % 60 === 0 ? `${mins / 60} ${da ? "t" : "h"}` : `${mins} min`;
+    return `${sunWord(event, L)} ${minutes < 0 ? "−" : "+"} ${amount}`;
+  };
+  const parts = [];
+  if (cond.after) parts.push(`${da ? "efter" : "after"} ${point(cond.after, cond.after_offset)}`);
+  if (cond.before) parts.push(`${da ? "før" : "before"} ${point(cond.before, cond.before_offset)}`);
+  if (!parts.length) return da ? "solen står rigtigt" : "the sun is in position";
+  return `${da ? "det er" : "it is"} ${parts.join(da ? " og " : " and ")}`;
+}
+
 export function formatPoint(point, hass, L) {
   if (!point) return "";
   if (point.kind === "fixed") return L.lang === "da" ? `Kl. ${point.at}` : `At ${point.at}`;
@@ -45,7 +71,8 @@ export function formatPoint(point, hass, L) {
 function patternText(pattern, L) {
   const { hours, minutes, seconds } = pattern;
   const da = L.lang === "da";
-  const every = (n, unitDa, unitEn) => (da ? `Hver ${n}. ${unitDa}` : `Every ${n} ${unitEn}`);
+  // Danish: "hvert" for the neuter minut/sekund, "hver" for the common-gender time.
+  const every = (n, unitDa, unitEn) => (da ? `Hvert ${n}. ${unitDa}` : `Every ${n} ${unitEn}`);
   if (typeof seconds === "string" && seconds.startsWith("/")) return every(seconds.slice(1), "sekund", "seconds");
   if (typeof minutes === "string" && minutes.startsWith("/") && hours === "*") return every(minutes.slice(1), "minut", "minutes");
   if (typeof hours === "string" && hours.startsWith("/") && Number.isInteger(minutes)) {
@@ -108,11 +135,13 @@ export function formatCondition(cond, hass, L) {
     case "zone":
       return da ? `${name} er i ${entityName(hass, cond.zone)}` : `${name} is in ${entityName(hass, cond.zone)}`;
     case "sun":
-      return da ? "solen står rigtigt" : "the sun is in position";
+      return sunCondition(cond, L);
     case "template":
       return da ? "en skabelon er sand" : "a template is true";
     case "or":
       return da ? "én af flere betingelser er opfyldt" : "one of several conditions is met";
+    case "in_actions":
+      return da ? "betingelserne inde i handlingerne er opfyldt" : "the conditions inside the actions are met";
     case "not":
       return da ? "en betingelse ikke er opfyldt" : "a condition is not met";
     default:
@@ -266,13 +295,39 @@ export const CATEGORIES = {
   cover: { color: "#75B300", icon: "mdi:blinds-horizontal", da: "Vinduesafdækning", en: "Window covering" },
   fan: { color: "#16AFA6", icon: "mdi:fan", da: "Ventilator", en: "Fan" },
   plug: { color: "#B8197E", icon: "mdi:power-plug", da: "Stikkontakt", en: "Wall plug" },
-  mood: { color: "#6C5CE7", icon: "mdi:creation", da: "Stemning", en: "Mood" },
-  media: { color: "#007FF7", icon: "mdi:speaker", da: "Medie", en: "Media" },
+  mood: { color: "#A855F7", icon: "mdi:creation", da: "Stemning", en: "Mood" },
+  media: { color: "#4F46E5", icon: "mdi:speaker", da: "Medie", en: "Media" },
   garden: { color: "#2AA733", icon: "mdi:robot-mower", da: "Have og robot", en: "Garden and robot" },
   security: { color: "#51AAFC", icon: "mdi:shield-home", da: "Sikkerhed", en: "Security" },
-  helper: { color: "#0045F7", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
-  advanced: { color: "#3C82F0", icon: "mdi:rocket-launch", da: "Avanceret", en: "Advanced" },
+  // Slate reads well on white but disappears on a dark track, hence a lighter dark-mode shade.
+  helper: { color: "#334155", dark: "#94A3B8", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
+  advanced: { color: "#8A8F98", icon: "mdi:cog-outline", da: "Andet", en: "Other" },
 };
+
+function luminance(hex) {
+  const value = hex.replace("#", "");
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(value.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const DARK_INK = "#1C1C1C";
+
+/** White or near-black, whichever has the higher contrast on ``hex``. */
+export function onColor(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return "#fff";
+  const bg = luminance(hex);
+  const white = 1.05 / (bg + 0.05);
+  const dark = (bg + 0.05) / (luminance(DARK_INK) + 0.05);
+  return white >= dark ? "#fff" : DARK_INK;
+}
+
+/** Inline style for a .cat badge: its fill and a readable glyph color. */
+export function catStyle(hex) {
+  return `--c:${hex};--on:${onColor(hex)}`;
+}
 
 const DOMAIN_CATEGORY = {
   light: "light",

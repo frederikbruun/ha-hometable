@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "hometable"
-VERSION: Final = "0.2.0"
+VERSION: Final = "0.2.1"
 
 PANEL_URL_PATH: Final = "hometable"
 PANEL_COMPONENT_NAME: Final = "hometable-panel"
@@ -31,5 +31,11 @@ SCHEDULE_WEEKDAYS: Final = (
 )
 
 MAX_DAYS: Final = 14
+# How far from today the panel may ask for a timeline.
+MAX_YEARS_AWAY: Final = 10
 # A time_pattern that fires more often than this per day is drawn as a band.
 MAX_DOTS_PER_DAY: Final = 48
+# Keep the overview payload bounded, whatever the automations contain.
+MAX_RULES_PER_ITEM: Final = 100
+MAX_OCCURRENCES_PER_ITEM: Final = 1500
+MAX_OCCURRENCES_TOTAL: Final = 25000

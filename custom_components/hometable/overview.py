@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+import hashlib
+import json
 import logging
+from urllib.parse import quote
 from typing import Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -14,7 +17,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from .const import SCHEDULE_WEEKDAYS
+from .const import (
+    MAX_OCCURRENCES_PER_ITEM,
+    MAX_OCCURRENCES_TOTAL,
+    MAX_RULES_PER_ITEM,
+    SCHEDULE_WEEKDAYS,
+)
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
 from .schedule_model import (
@@ -66,6 +74,19 @@ def make_resolvers(hass: HomeAssistant) -> Resolvers:
     return Resolvers(sun=sun, entity=entity)
 
 
+def is_active_now(hass: HomeAssistant, model: dict[str, Any]) -> bool:
+    """True if a schedule with a start and an end is inside its block right now."""
+    if model.get("end") is None:
+        return False
+    now = dt_util.now()
+    today = now.date()
+    minute = now.hour * 60 + now.minute
+    for occ in expand_rules([model_rule(model)], None, today, 1, make_resolvers(hass)):
+        if occ["date"] == today.isoformat() and occ["start_min"] <= minute < occ["end_min"]:
+            return True
+    return False
+
+
 def sun_minutes_on(hass: HomeAssistant, day: date):
     """Callback for schedule_model: a sun event's minute of day on ``day``."""
     resolvers = make_resolvers(hass)
@@ -80,9 +101,13 @@ def sun_minutes_on(hass: HomeAssistant, day: date):
 
 
 def sun_minutes_year(hass: HomeAssistant) -> list:
-    """Resolvers for 24 dates spread over the coming year."""
+    """Resolvers for every day of the coming year.
+
+    Sampling every day (not every few weeks) matters: the latest sunset can fall
+    between samples and flip an overnight decision by a few minutes.
+    """
     today = dt_util.now().date()
-    return [sun_minutes_on(hass, today + timedelta(days=15 * i)) for i in range(25)]
+    return [sun_minutes_on(hass, today + timedelta(days=i)) for i in range(366)]
 
 
 def _area(
@@ -109,6 +134,34 @@ def _components(hass: HomeAssistant) -> dict[str, Any]:
 def _model_conditions(model: dict[str, Any]) -> list[dict[str, Any]]:
     # Weekdays are part of the rule text, so only the extra conditions are listed.
     return [describe_condition(condition_config(c)) for c in model["conditions"]]
+
+
+def fingerprint(raw_config: Any) -> str | None:
+    """A short hash of an automation's config, to notice changes made elsewhere."""
+    if raw_config is None:
+        return None
+    data = json.dumps(raw_config, sort_keys=True, default=str)
+    return hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
+def unique_rules(rules: list[TimeRule]) -> list[TimeRule]:
+    """Drop duplicate rules (same times and days) and cap how many are kept."""
+    seen: set[str] = set()
+    result = []
+    for rule in rules:
+        key = json.dumps(rule.as_dict(), sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            result.append(rule)
+    return result[:MAX_RULES_PER_ITEM]
+
+
+def _capped(occurrences: list[dict[str, Any]], limit: int) -> tuple[list[dict[str, Any]], bool]:
+    """Keep the earliest ``limit`` occurrences."""
+    if len(occurrences) <= limit:
+        return occurrences, False
+    occurrences.sort(key=lambda occ: (occ["date"], occ["start_min"]))
+    return occurrences[:limit], True
 
 
 def _automation_items(
@@ -141,7 +194,7 @@ def _automation_item(
         conditional = bool(model["conditions"])
         window = None
     else:
-        rules = parsed.rules
+        rules = unique_rules(parsed.rules)
         conditions = parsed.conditions
         conditional = parsed.conditional
         window = parsed.windows
@@ -159,7 +212,8 @@ def _automation_item(
         "area_id": area_id,
         "area_name": area_name,
         "icon": attributes.get("icon"),
-        "edit_url": f"/config/automation/edit/{unique_id}" if unique_id else None,
+        "edit_url": f"/config/automation/edit/{quote(unique_id, safe='')}" if unique_id else None,
+        "fingerprint": fingerprint(raw),
         "last_triggered": last.isoformat() if isinstance(last, datetime) else last,
         "timed": bool(rules),
         "rules": [rule.as_dict() for rule in rules],
@@ -170,6 +224,7 @@ def _automation_item(
         "event_triggers": parsed.event_triggers,
         "managed": managed,
         "model": model,
+        "active_now": model is not None and is_active_now(hass, model),
     }
 
 
@@ -251,6 +306,11 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
             for event in ("sunrise", "sunset")
         }
     items = _automation_items(hass, start, days, resolvers) + _schedule_items(hass, start, days)
+    budget = MAX_OCCURRENCES_TOTAL
+    for item in items:
+        limit = max(min(budget, MAX_OCCURRENCES_PER_ITEM), 0)
+        item["occurrences"], item["truncated"] = _capped(item["occurrences"], limit)
+        budget -= len(item["occurrences"])
     return {
         "generated_at": dt_util.now().isoformat(),
         "timezone": str(dt_util.get_default_time_zone()),
@@ -258,4 +318,5 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         "days": days,
         "sun": sun,
         "items": items,
+        "truncated": any(item["truncated"] for item in items),
     }

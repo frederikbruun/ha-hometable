@@ -10,6 +10,7 @@ import {
   minutesToHHMM,
   SUN_COLORS,
   WEEKDAY_KEYS,
+  catStyle,
 } from "./format.js";
 
 // Mirrors DOMAIN_ACTIONS in schedule_model.py.
@@ -92,6 +93,11 @@ class HometableEditor extends LitElement {
     _error: { state: true },
     _confirmDelete: { state: true },
     _dirs: { state: true },
+    active: { type: Boolean },
+    fingerprint: { type: String },
+    _stale: { state: true },
+    _resetOnDelete: { state: true },
+    _confirmDiscard: { state: true },
   };
 
   willUpdate(changed) {
@@ -111,6 +117,9 @@ class HometableEditor extends LitElement {
       this._m = m;
       this._picking = !m.targets.length;
       this._query = "";
+      this._stale = null;
+      this._resetOnDelete = true;
+      this._confirmDiscard = false;
     }
   }
 
@@ -141,6 +150,24 @@ class HometableEditor extends LitElement {
     this.dispatchEvent(new CustomEvent("editor-close"));
   }
 
+  /** Close, but ask first if there are unsaved changes. Used by X, Cancel, the scrim and Escape. */
+  requestClose({ escape = false } = {}) {
+    if (this._saving) return;
+    if (this._confirmDiscard) {
+      // Only the explicit button discards; Escape on the prompt means "keep editing".
+      if (escape) this._confirmDiscard = false;
+      return;
+    }
+    if (!this.dirty) {
+      this._close();
+      return;
+    }
+    this._confirmDelete = false;
+    this._stale = null;
+    this._confirmDiscard = true;
+    this.updateComplete.then(() => this.renderRoot.querySelector(".discard-keep")?.focus());
+  }
+
   // --------------------------------------------------------------- render
 
   render() {
@@ -148,11 +175,11 @@ class HometableEditor extends LitElement {
     const t = this.t;
     const m = this._m;
     return html`
-      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && !this.dirty && this._close()}>
-        <section class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="ed-title">
+      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this.requestClose()}>
+        <section class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="ed-title" tabindex="-1">
           <header class="sheet-head">
             <h2 id="ed-title">${m.id ? t.editorEdit : t.editorNew}</h2>
-            <button class="icon-btn" aria-label=${t.close} @click=${this._close}>
+            <button class="icon-btn" aria-label=${t.close} @click=${() => this.requestClose()}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>
           </header>
@@ -266,6 +293,21 @@ class HometableEditor extends LitElement {
                   <option value="above">${t.condAbove}</option>
                 </select>
               </label>
+              ${m.conditions.length && this._hasEnd
+                ? html`<div class="rowline endcond">
+                    <span class="grow">
+                      ${t.endConditions}
+                      <span class="sub">${m.end_conditions ? t.endConditionsOn : t.endConditionsOff}</span>
+                    </span>
+                    <button
+                      class="switch"
+                      role="switch"
+                      aria-checked=${!!m.end_conditions}
+                      aria-label=${t.endConditions}
+                      @click=${() => this._edit((c) => (c.end_conditions = !c.end_conditions))}
+                    ></button>
+                  </div>`
+                : nothing}
             </div>
             ${m.conditions.some((c) => "entity_id" in c)
               ? html`<datalist id="tp-entities">
@@ -276,10 +318,35 @@ class HometableEditor extends LitElement {
             ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
           </div>
           <footer class="sheet-foot">
+            ${this._confirmDiscard
+              ? html`<span class="confirm" role="alert">${t.discardQuestion}</span>
+                  <button class="btn danger" @click=${() => this._close()}>${t.discard}</button>
+                  <button class="btn primary discard-keep" @click=${() => (this._confirmDiscard = false)}>${t.keepEditing}</button>`
+              : this._stale
+              ? html`<span class="confirm">${t.staleQuestion(this._stale.stale_entities.length)}</span>
+                  <button class="btn" ?disabled=${this._saving} @click=${() => this._commit(this._stale, false)}>${t.leaveAsIs(this._stale.stale_entities.length)}</button>
+                  <button class="btn primary" ?disabled=${this._saving} @click=${() => this._commit(this._stale, true)}>${t.resetNow}</button>`
+              : this._renderFooter()}
+          </footer>
+        </section>
+      </div>
+    `;
+  }
+
+  _renderFooter() {
+    const t = this.t;
+    const m = this._m;
+    return html`
             ${m.id
               ? this._confirmDelete
                 ? html`<span class="confirm">${t.confirmDelete}</span>
-                    <button class="btn danger" ?disabled=${this._saving} @click=${this._delete}>${t.delete}</button>
+                    ${this.active
+                      ? html`<label class="confirm check">
+                          <input type="checkbox" .checked=${this._resetOnDelete} @change=${(ev) => (this._resetOnDelete = ev.target.checked)} />
+                          ${t.resetOnDelete}
+                        </label>`
+                      : nothing}
+                    <button class="btn danger solid" ?disabled=${this._saving} @click=${this._delete}>${t.delete}</button>
                     <button class="btn" @click=${() => (this._confirmDelete = false)}>${t.cancel}</button>`
                 : html`<button class="btn danger" @click=${() => (this._confirmDelete = true)}>
                     <ha-icon icon="mdi:delete-outline"></ha-icon>${t.delete}
@@ -288,13 +355,10 @@ class HometableEditor extends LitElement {
             <span class="spacer"></span>
             ${this._confirmDelete
               ? nothing
-              : html`<button class="btn" @click=${this._close}>${t.cancel}</button>
+              : html`<button class="btn" @click=${() => this.requestClose()}>${t.cancel}</button>
                   <button class="btn primary" ?disabled=${this._saving} @click=${this._save}>
                     ${this._saving ? t.saving : t.save}
                   </button>`}
-          </footer>
-        </section>
-      </div>
     `;
   }
 
@@ -313,7 +377,7 @@ class HometableEditor extends LitElement {
         }
       });
     const option = (value, label, icon, color) => html`<label class="rowline radio">
-      <span class="cat small" style="--c:${color}"><ha-icon icon=${icon}></ha-icon></span>
+      <span class="cat small" style=${catStyle(color)}><ha-icon icon=${icon}></ha-icon></span>
       <span class="grow">${label}</span>
       ${value === "clock" && mode === "clock"
         ? html`<input
@@ -394,7 +458,7 @@ class HometableEditor extends LitElement {
         : `${formatSun(point.event, point.offset, this.L)} (${minutesToHHMM(this._pointMinutes(point))})`;
     return html`<div class="card preview" style="--c:${cat.color}">
       <div class="phead">
-        <span class="cat" style="--c:${cat.color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+        <span class="cat" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
         <div class="ptext">
           <div class="pname">${m.name || t.namePlaceholder}</div>
           <div class="psub tnum">
@@ -419,7 +483,7 @@ class HometableEditor extends LitElement {
     const cat = categoryForDomain(domain);
     return html`<div class="card target">
       <div class="rowline thead">
-        <span class="cat" style="--c:${cat.color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+        <span class="cat" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
         <span class="grow tname">${entityName(this.hass, target.entity_id)}<span class="tid">${target.entity_id}</span></span>
         <button class="icon-btn" aria-label=${t.remove} @click=${() => this._edit((c) => c.targets.splice(index, 1))}>
           <ha-icon icon="mdi:close"></ha-icon>
@@ -597,7 +661,7 @@ class HometableEditor extends LitElement {
                     this._query = "";
                   }}
                 >
-                  <span class="cat small" style="--c:${cat.color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+                  <span class="cat small" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
                   <span class="grow pname2">${entityName(this.hass, s.entity_id)}<span class="tid">${cat[this.L.lang]}</span></span>
                   <ha-icon class="muted" icon="mdi:chevron-right"></ha-icon>
                 </button>
@@ -615,7 +679,7 @@ class HometableEditor extends LitElement {
       <ha-icon icon="mdi:close"></ha-icon>
     </button>`;
     const set = (key, value) => this._edit((c) => (c.conditions[index][key] = value));
-    const icon = html`<span class="cat small" style="--c:${look.color}"><ha-icon icon=${look.icon}></ha-icon></span>`;
+    const icon = html`<span class="cat small" style=${catStyle(look.color)}><ha-icon icon=${look.icon}></ha-icon></span>`;
     if (cond.type === "someone_home" || cond.type === "nobody_home") {
       return html`<div class="rowline">
         ${icon}<span class="grow">${t.onlyIfPrefix} ${(cond.type === "someone_home" ? t.condSomeoneHome : t.condNobodyHome).toLowerCase()}</span>${remove}
@@ -662,6 +726,7 @@ class HometableEditor extends LitElement {
       m.end = null;
       m.targets = m.targets.map((target) => ({ ...target, end: { type: "none" } }));
     }
+    m.end_conditions = !!(m.end_conditions && m.end && m.conditions.length);
     return m;
   }
 
@@ -670,6 +735,7 @@ class HometableEditor extends LitElement {
     if (!m.name) return t.errName;
     if (!m.days.length) return t.errDays;
     if (!m.targets.length) return t.errTargets;
+    if (m.end && JSON.stringify(m.end) === JSON.stringify(m.start)) return t.errSame;
     if (m.targets.every((target) => target.start.type === "none")) return t.errStartAction;
     if (m.conditions.some((c) => "entity_id" in c && !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(c.entity_id))) return t.errEntity;
     return null;
@@ -678,6 +744,8 @@ class HometableEditor extends LitElement {
   _errorText(err, deleting = false) {
     const t = this.t;
     if (err?.code === "ambiguous_overnight") return t.errOvernight;
+    if (err?.code === "changed_elsewhere") return t.errChanged;
+    if (err?.code === "sun_crosses_midnight") return t.errSunMidnight;
     if (err?.code === "edited_outside") return t.editedOutside;
     const status = err?.status_code;
     const message = err?.body?.message || err?.message || err?.error || (typeof err === "string" ? err : "");
@@ -696,10 +764,39 @@ class HometableEditor extends LitElement {
     this._saving = true;
     this._error = undefined;
     try {
-      const { id, config } = await this.hass.callWS({ type: "hometable/build", model: payload });
-      await this.hass.callApi("POST", `config/automation/config/${id}`, config);
-      this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id } }));
+      const result = await this.hass.callWS({
+        type: "hometable/build",
+        model: payload,
+        ...(payload.id && this.fingerprint ? { fingerprint: this.fingerprint } : {}),
+      });
+      if (result.stale_entities?.length) {
+        // The schedule is running and saving would strand some devices: ask first.
+        this._stale = result;
+        return;
+      }
+      await this._commit(result, false);
     } catch (err) {
+      this._error = this._errorText(err);
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  async _commit(result, reset) {
+    this._saving = true;
+    try {
+      if (reset) {
+        await this.hass.callWS({
+          type: "hometable/apply_end",
+          automation_id: result.id,
+          entity_ids: result.stale_entities,
+        });
+      }
+      await this.hass.callApi("POST", `config/automation/config/${result.id}`, result.config);
+      this._stale = null;
+      this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id: result.id } }));
+    } catch (err) {
+      this._stale = null;
       this._error = this._errorText(err);
     } finally {
       this._saving = false;
@@ -709,6 +806,12 @@ class HometableEditor extends LitElement {
   async _delete() {
     this._saving = true;
     try {
+      if (this.fingerprint) {
+        await this.hass.callWS({ type: "hometable/check", automation_id: this._m.id, fingerprint: this.fingerprint });
+      }
+      if (this.active && this._resetOnDelete) {
+        await this.hass.callWS({ type: "hometable/apply_end", automation_id: this._m.id });
+      }
       await this.hass.callApi("DELETE", `config/automation/config/${this._m.id}`);
       this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id: this._m.id, deleted: true } }));
     } catch (err) {
@@ -770,7 +873,7 @@ class HometableEditor extends LitElement {
         border: none;
         background: none;
         padding: 2px 0;
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
         font-size: 14px;
         cursor: pointer;
       }
@@ -937,14 +1040,14 @@ class HometableEditor extends LitElement {
         padding: 0 14px;
         border: none;
         cursor: pointer;
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
         font-size: 15px;
         font-weight: 500;
         text-align: left;
       }
       .cat.plus {
         --c: color-mix(in srgb, var(--tp-accent) 14%, transparent);
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .picker {
         overflow: hidden;
@@ -992,12 +1095,12 @@ class HometableEditor extends LitElement {
         flex: 0 0 90px;
       }
       .addcond {
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .addcond select {
         background: none;
         padding: 0;
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
         font-weight: 500;
         cursor: pointer;
       }
@@ -1012,6 +1115,17 @@ class HometableEditor extends LitElement {
       .confirm {
         flex: 1 1 100%;
         font-size: 14px;
+      }
+      .endcond .sub {
+        display: block;
+        margin-top: 2px;
+        color: var(--tp-muted);
+        font-size: 13px;
+      }
+      .confirm.check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
       .section-title:first-of-type {
         margin-top: 22px;
