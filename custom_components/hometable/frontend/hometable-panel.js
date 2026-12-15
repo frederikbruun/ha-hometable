@@ -317,7 +317,7 @@ class HometablePanel extends LitElement {
     this._showToast(this._t.errNotLoaded);
   }
 
-  _openEditor({ model = null, date = this._selected, minute = null, active = false } = {}) {
+  _openEditor({ model = null, date = this._selected, minute = null, active = false, fingerprint = null } = {}) {
     if (!model) {
       const start = minute === null ? 18 * 60 : (Math.round(minute / 15) * 15) % DAY_MIN;
       model = {
@@ -331,7 +331,7 @@ class HometablePanel extends LitElement {
       };
     }
     this._detailKey = null;
-    this._editor = { model: structuredClone(model), date: isoDate(date), active };
+    this._editor = { model: structuredClone(model), date: isoDate(date), active, fingerprint };
   }
 
   _rulerClick(ev, date) {
@@ -391,6 +391,7 @@ class HometablePanel extends LitElement {
             .L=${this._L}
             .model=${this._editor.model}
             ?active=${this._editor.active}
+            .fingerprint=${this._editor.fingerprint}
             .date=${this._editor.date}
             .sun=${this._data?.sun || {}}
             @editor-close=${() => (this._editor = null)}
@@ -904,7 +905,7 @@ class HometablePanel extends LitElement {
                 </button>`
               : nothing}
             ${item.model
-              ? html`<button class="btn primary" @click=${() => this._openEditor({ model: item.model, active: item.active_now })}>
+              ? html`<button class="btn primary" @click=${() => this._openEditor({ model: item.model, active: item.active_now, fingerprint: item.fingerprint })}>
                   <ha-icon icon="mdi:pencil"></ha-icon>${t.edit}
                 </button>`
               : nothing}

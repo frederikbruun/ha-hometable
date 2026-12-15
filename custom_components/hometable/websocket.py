@@ -18,6 +18,7 @@ from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
     build_overview,
+    fingerprint,
     is_active_now,
     sun_minutes_year,
 )
@@ -38,6 +39,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_overview)
     websocket_api.async_register_command(hass, ws_build)
     websocket_api.async_register_command(hass, ws_apply_end)
+    websocket_api.async_register_command(hass, ws_check)
 
 
 def _near_today(value: Any) -> date:
@@ -75,6 +77,35 @@ def _find_automation(hass: HomeAssistant, automation_id: str) -> Any | None:
     return None
 
 
+CHANGED_ELSEWHERE = "The schedule was changed elsewhere after it was opened. Open it again."
+
+
+def _unchanged(entity: Any | None, seen: str | None) -> bool:
+    """True if no fingerprint was given, or the automation still matches it."""
+    if seen is None:
+        return True
+    return entity is not None and fingerprint(getattr(entity, "raw_config", None)) == seen
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hometable/check",
+        vol.Required("automation_id"): str,
+        vol.Required("fingerprint"): str,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_check(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Check that an automation is unchanged since the panel read it (before deleting)."""
+    if _unchanged(_find_automation(hass, msg["automation_id"]), msg["fingerprint"]):
+        connection.send_result(msg["id"], {"unchanged": True})
+    else:
+        connection.send_error(msg["id"], "changed_elsewhere", CHANGED_ELSEWHERE)
+
+
 def _humanize(err: vol.Invalid) -> str:
     path = " → ".join(str(p) for p in err.path)
     return f"{path}: {err.msg}" if path else str(err.msg)
@@ -84,6 +115,8 @@ def _humanize(err: vol.Invalid) -> str:
     {
         vol.Required("type"): "hometable/build",
         vol.Required("model"): dict,
+        # The fingerprint the panel saw; if the automation changed since, refuse.
+        vol.Optional("fingerprint"): str,
     }
 )
 @websocket_api.require_admin
@@ -114,6 +147,9 @@ def ws_build(
                 "edited_outside",
                 "This automation was changed outside Hometable. Edit it in Home Assistant's editor.",
             )
+            return
+        if not _unchanged(existing, msg.get("fingerprint")):
+            connection.send_error(msg["id"], "changed_elsewhere", CHANGED_ELSEWHERE)
             return
     else:
         automation_id = new_id()
