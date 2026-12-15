@@ -210,7 +210,7 @@ Stadig åbent (forslag fra reviewet): import fra Scheduler-component, kopiér ti
 
 # Plan: nye funktioner (v0.3–v0.5)
 
-Skrevet 15. dec. 2026, før der bygges. Nummereringen nedenfor følger Freds ønskeliste.
+Skrevet 15. dec. 2026, før der bygges. Godkendt af Fred samme dag: pause gælder alle tidsstyrede automationer, Scheduler-component både vises og kan konverteres, og der bygges i tre udgivelser. Nummereringen nedenfor følger Freds ønskeliste.
 
 ## Mål
 
@@ -284,6 +284,7 @@ Den første bruger er Fred selv. Derefter kommer HACS-brugere, der i dag bruger 
 - `hometable-card` følger med integrationen og indlæses automatisk for alle brugere (`frontend.add_extra_js_url`). Der er ingen ekstra HACS-installation.
 - Den nye ws-kommando `hometable/card` kræver kun login, ikke admin. Den returnerer navn, ikon, kategori, tider og "næste" for i dag og i morgen. Handlinger, betingelser og konfiguration returneres ikke.
 - Kortet viser en dagslinje med nu-markør og "om lidt": de næste 3–5 hændelser med nedtælling. Det kan filtreres på områder eller tidsplaner og har en kortredigeringsdialog. Det følger temaet og findes på dansk og engelsk.
+- Valgt af Fred: som standard ser ikke-admins kun navn og tidspunkter. En admin kan slå "vis også hvad der sker" til under Indstillinger i panelet (gemt i integrationens options). Backend følger indstillingen, så handlinger aldrig sendes til ikke-admins, når den er slået fra.
 
 ### Planlagt vs. faktisk
 - "Faktisk" er hvornår automationen kørte, hentet fra recorderen (`last_triggered`-historik, 10 dage som standard). "Hvorfor" kommer fra HA's traces, som standard de seneste 5 pr. automation: om en betingelse stoppede den, eller om den fejlede.
