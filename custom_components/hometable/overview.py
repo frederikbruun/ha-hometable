@@ -25,6 +25,7 @@ from .const import (
     SCHEDULE_WEEKDAYS,
 )
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
+from .scheduler_import import scheduler_items
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
 from .schedule_model import (
     FALLBACK_SUN_MINUTES,
@@ -310,7 +311,11 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
             event: (moment.strftime("%H:%M") if (moment := resolvers.sun(day, event)) else None)
             for event in ("sunrise", "sunset")
         }
-    items = _automation_items(hass, start, days, resolvers) + _schedule_items(hass, start, days)
+    items = (
+        _automation_items(hass, start, days, resolvers)
+        + _schedule_items(hass, start, days)
+        + scheduler_items(hass, start, days, resolvers)
+    )
     budget = MAX_OCCURRENCES_TOTAL
     for item in items:
         limit = max(min(budget, MAX_OCCURRENCES_PER_ITEM), 0)
