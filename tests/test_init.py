@@ -592,3 +592,42 @@ async def test_step_markers_in_overview(hass: HomeAssistant, hass_ws_client) -> 
     assert item["model"]["steps"][0]["at"] == {"type": "time", "time": "08:00"}
     steps = [o for o in item["occurrences"] if o["kind"] == "step"]
     assert [(o["start"], o["step"]) for o in steps] == [("08:00", 0)]
+
+
+async def test_card_for_users_without_admin(
+    hass: HomeAssistant, hass_ws_client, hass_read_only_access_token
+) -> None:
+    await _setup(hass)
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    await reader.send_json({"id": 1, "type": "hometable/card"})
+    card = (await reader.receive_json())["result"]
+    assert card["details"] is False
+    assert card["items"] and all({"key", "name", "spans", "domain"} <= set(i) for i in card["items"])
+    assert card["events"] and all("does" not in e for e in card["events"])
+    assert {e["phase"] for e in card["events"]} <= {"start", "end", "point", "step"}
+    # Nothing about configs or conditions goes to the card.
+    assert "model" not in str(card) and "conditions" not in str(card)
+
+    # Only an admin may change what the card shows.
+    await reader.send_json({"id": 2, "type": "hometable/settings/set", "card_details": True})
+    assert (await reader.receive_json())["error"]["code"] == "unauthorized"
+    admin = await hass_ws_client(hass)
+    await admin.send_json({"id": 1, "type": "hometable/settings/set", "card_details": True})
+    assert (await admin.receive_json())["result"] == {"card_details": True}
+    await admin.send_json({"id": 2, "type": "hometable/settings"})
+    assert (await admin.receive_json())["result"] == {"card_details": True}
+
+    await reader.send_json({"id": 3, "type": "hometable/card"})
+    card = (await reader.receive_json())["result"]
+    assert card["details"] is True
+    managed = [e for e in card["events"] if e["key"].startswith("automation.") and e.get("does")]
+    assert managed and all("entity_id" in d or "action" in d for e in managed for d in e["does"])
+
+
+async def test_card_filters_by_key(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    keys = [i["key"] for i in (await client.receive_json())["result"]["items"]]
+    await client.send_json({"id": 2, "type": "hometable/card", "keys": keys[:1]})
+    assert [i["key"] for i in (await client.receive_json())["result"]["items"]] == keys[:1]
