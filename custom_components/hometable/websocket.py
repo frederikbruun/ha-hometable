@@ -6,17 +6,14 @@ from datetime import date, timedelta
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.components import websocket_api
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MAX_DAYS, MAX_YEARS_AWAY
 from .card import OPTION_CARD_DETAILS, build_card, card_details_allowed
-from .pause import ALL, MAX_DAYS_AHEAD, MAX_PAUSES, TooManyPauses, day_start
-from .scheduler_import import convert, find_schedule
+from .const import DOMAIN, MAX_DAYS, MAX_YEARS_AWAY
 from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
@@ -26,17 +23,19 @@ from .overview import (
     is_active_now,
     sun_minutes_year,
 )
+from .pause import ALL, MAX_DAYS_AHEAD, MAX_PAUSES, TooManyPauses, day_start
 from .schedule_model import (
     end_service_calls,
     from_automation,
     new_id,
-    step_shifts_over_year,
-    steps_in_order,
     overnight_over_year,
     points_stay_within_day,
+    step_shifts_over_year,
+    steps_in_order,
     to_automation,
     validate_model,
 )
+from .scheduler_import import convert, find_schedule
 
 
 @callback

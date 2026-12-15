@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
 import hashlib
 import json
 import logging
-from urllib.parse import quote
+from datetime import date, datetime, time, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -26,17 +26,17 @@ from .const import (
     SCHEDULE_WEEKDAYS,
 )
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
-from .scheduler_import import scheduler_items
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
 from .schedule_model import (
     FALLBACK_SUN_MINUTES,
     condition_config,
+    end_service_calls,
     from_automation,
     is_managed_id,
-    end_service_calls,
     model_rule,
     step_rules,
 )
+from .scheduler_import import scheduler_items
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -203,7 +203,7 @@ def _automation_items(
     for entity in list(component.entities):
         try:
             items.append(_automation_item(hass, entity, start, days, resolvers))
-        except Exception:  # noqa: BLE001 - one odd automation must not break the panel
+        except Exception:
             _LOGGER.exception("Could not read automation %s", entity.entity_id)
     return items
 
@@ -291,7 +291,7 @@ def _schedule_items(hass: HomeAssistant, start: date, days: int) -> list[dict[st
             schedule = _read_schedule(entity)
             if schedule is None:
                 continue
-        except Exception:  # noqa: BLE001
+        except Exception:
             _LOGGER.exception("Could not read schedule %s", entity.entity_id)
             continue
         state = hass.states.get(entity.entity_id)

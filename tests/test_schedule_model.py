@@ -215,8 +215,8 @@ def test_overnight_over_year():
             "targets": [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}}],
         }
     )
-    june = lambda point: 21 * 60 + 57  # noqa: E731
-    december = lambda point: 15 * 60 + 50  # noqa: E731
+    june = lambda point: 21 * 60 + 57
+    december = lambda point: 15 * 60 + 50
     assert overnight_over_year(model, [june, december]) is None
     assert overnight_over_year(model, [december, december]) is False
     assert overnight_over_year(model, [june]) is True
@@ -278,8 +278,8 @@ def test_sun_offset_must_stay_within_the_day():
             "targets": [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}}],
         }
     )
-    june = lambda point: 21 * 60 + 57  # noqa: E731
-    december = lambda point: 15 * 60 + 50  # noqa: E731
+    june = lambda point: 21 * 60 + 57
+    december = lambda point: 15 * 60 + 50
     assert points_stay_within_day(model, [december])
     assert not points_stay_within_day(model, [december, june])
 

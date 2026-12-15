@@ -21,7 +21,6 @@ from .const import (
     STATIC_URL,
     VERSION,
 )
-
 from .overview import async_reset_running, timed_automation_ids
 from .pause import PauseManager
 

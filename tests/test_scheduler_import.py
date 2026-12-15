@@ -4,8 +4,8 @@ from datetime import time, timedelta
 
 import pytest
 
-from custom_components.hometable.scheduler_import import convert, parse_days, parse_point
 from custom_components.hometable.schedule_model import validate_model
+from custom_components.hometable.scheduler_import import convert, parse_days, parse_point
 
 
 def _slot(start, stop=None, actions=None, conditions=None, **extra):

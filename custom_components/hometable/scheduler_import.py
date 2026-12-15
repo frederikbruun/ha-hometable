@@ -8,18 +8,18 @@ recognise is skipped (on the timeline) or reported (when converting).
 
 from __future__ import annotations
 
-from datetime import date, timedelta
 import logging
 import re
+from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .conflicts import device_entities
+from .const import MAX_STEPS
 from .occurrences import Resolvers, expand_rules
 from .parser import ALL_DAYS, TimePoint, TimeRule, describe_condition
-from .const import MAX_STEPS
 from .schedule_model import DOMAIN_ACTIONS, FALLBACK_SUN_MINUTES
 
 _LOGGER = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ def scheduler_items(
     for schedule in read_schedules(hass):
         try:
             item = _item(hass, schedule, start, days, resolvers)
-        except Exception:  # noqa: BLE001 - another integration's data; never break the panel
+        except Exception:
             _LOGGER.debug("Skipping Scheduler schedule %s", schedule.get("entity_id"), exc_info=True)
             continue
         if item["timed"]:  # nothing we can place on a timeline is left out

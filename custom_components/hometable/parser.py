@@ -8,9 +8,9 @@ so it can be unit tested with plain YAML fixtures. Both the old syntax
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import time, timedelta
-import re
 from typing import Any
 
 from .const import WEEKDAYS
