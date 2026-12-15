@@ -4,7 +4,6 @@ import copy
 
 import pytest
 import voluptuous as vol
-
 from homeassistant.components.automation.config import async_validate_config_item
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -12,8 +11,10 @@ from homeassistant.setup import async_setup_component
 from custom_components.hometable.schedule_model import (
     from_automation,
     is_overnight,
+    merge_orders,
     model_rule,
     overnight_over_year,
+    points_stay_within_day,
     to_automation,
     validate_model,
 )
@@ -165,7 +166,11 @@ def test_model_rule_is_block_or_point():
     assert model_rule(validate_model(copy.deepcopy(SINGLE))).type == "time"
 
 
-@pytest.mark.parametrize("raw", [EVENING, NIGHT, SINGLE], ids=["evening", "night", "single"])
+@pytest.mark.parametrize(
+    "raw",
+    [EVENING, NIGHT, SINGLE, {**EVENING, "end_conditions": True}],
+    ids=["evening", "night", "single", "end-conditions"],
+)
 async def test_generated_config_passes_home_assistant_validation(hass: HomeAssistant, raw):
     await async_setup_component(hass, "homeassistant", {})
     config = to_automation(validate_model(copy.deepcopy(raw)), AID)
@@ -221,3 +226,119 @@ def test_equivalent_time_formats_still_match():
     config["triggers"][0]["offset"] = -600  # seconds instead of "-00:10:00"
     config["triggers"][1]["at"] = "23:00"  # without seconds
     assert from_automation(config) is not None
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        [("light.a", "none", "off"), ("light.b", "on", "off")],
+        [("light.a", "on", "none"), ("light.b", "none", "off"), ("light.c", "on", "off")],
+        [("light.c", "none", "off"), ("light.b", "on", "none"), ("light.a", "none", "off")],
+    ],
+    ids=["end-only-first", "mixed", "reverse"],
+)
+def test_roundtrip_keeps_target_order(order):
+    """Regression: a target that does nothing at the start used to break the roundtrip."""
+    raw = {
+        "name": "Rækkefølge",
+        "days": ["mon"],
+        "start": {"type": "time", "time": "07:00"},
+        "end": {"type": "time", "time": "08:00"},
+        "targets": [
+            {"entity_id": e, "start": {"type": s}, "end": {"type": t}} for e, s, t in order
+        ],
+    }
+    model = validate_model(raw)
+    config = to_automation(model, AID)
+    back = from_automation(copy.deepcopy(config))
+    assert back is not None
+    # The order inside the saved automation is exactly what was written. (A target
+    # that only acts in one phase has no fixed place relative to the others, so the
+    # model order may differ, but it always rebuilds the same automation.)
+    back.pop("overnight")
+    assert to_automation(back, AID) == config
+
+
+def test_merge_orders():
+    assert merge_orders(["b"], ["a", "b"]) == ["a", "b"]
+    assert merge_orders(["a", "c"], ["b", "c"]) == ["a", "b", "c"]
+    assert merge_orders([], ["a"]) == ["a"]
+
+
+def test_sun_offset_must_stay_within_the_day():
+    """Regression: sunset + 2.5 h lands after midnight in June and runs on the wrong weekday."""
+    model = validate_model(
+        {
+            **copy.deepcopy(SINGLE),
+            "days": ["fri"],
+            "start": {"type": "sun", "event": "sunset", "offset": 150},
+            "end": {"type": "time", "time": "06:00"},
+            "targets": [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}}],
+        }
+    )
+    june = lambda point: 21 * 60 + 57  # noqa: E731
+    december = lambda point: 15 * 60 + 50  # noqa: E731
+    assert points_stay_within_day(model, [december])
+    assert not points_stay_within_day(model, [december, june])
+
+
+def test_start_and_end_cannot_be_the_same():
+    raw = copy.deepcopy(SINGLE)
+    raw["end"] = {"type": "time", "time": "06:30"}
+    raw["targets"][0]["end"] = {"type": "off"}
+    with pytest.raises(vol.Invalid) as err:
+        validate_model(raw)
+    assert "same time" in str(err.value)
+
+
+def test_default_state_ignores_conditions_by_default():
+    model = validate_model(copy.deepcopy(EVENING))
+    assert model["end_conditions"] is False
+    end_branch = to_automation(model, AID)["actions"][0]["choose"][1]
+    assert len(end_branch["conditions"]) == 2  # trigger id and weekdays only
+
+
+def test_end_conditions_roundtrip():
+    model = validate_model({**copy.deepcopy(EVENING), "end_conditions": True})
+    config = to_automation(model, AID)
+    start_branch, end_branch = config["actions"][0]["choose"]
+    assert end_branch["conditions"][2:] == start_branch["conditions"][2:]
+    back = from_automation(copy.deepcopy(config))
+    assert back is not None
+    back.pop("overnight")
+    assert back == {**model, "id": AID}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {**SINGLE, "end_conditions": True},
+        {**EVENING, "conditions": [], "end_conditions": True},
+    ],
+    ids=["no-end", "no-conditions"],
+)
+def test_end_conditions_needs_an_end_and_conditions(raw):
+    assert validate_model(copy.deepcopy(raw))["end_conditions"] is False
+
+
+def test_end_with_other_conditions_is_not_managed():
+    model = validate_model({**copy.deepcopy(EVENING), "end_conditions": True})
+    config = to_automation(model, AID)
+    config["actions"][0]["choose"][1]["conditions"][2] = {
+        "condition": "state",
+        "entity_id": "zone.home",
+        "state": "0",
+    }
+    assert from_automation(config) is None
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", float("nan"), float("inf")])
+def test_non_finite_numbers_are_rejected(bad):
+    temp = copy.deepcopy(NIGHT)
+    temp["targets"][0]["start"]["temperature"] = bad
+    with pytest.raises(vol.Invalid):
+        validate_model(temp)
+    cond = copy.deepcopy(NIGHT)
+    cond["conditions"][0]["value"] = bad
+    with pytest.raises(vol.Invalid):
+        validate_model(cond)

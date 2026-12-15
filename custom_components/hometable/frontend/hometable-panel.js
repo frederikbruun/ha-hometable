@@ -21,12 +21,15 @@ import {
   weekdayIndex,
   SUN_COLORS,
   WEEKDAY_KEYS,
+  catStyle,
 } from "./format.js";
 import "./editor.js";
 
 const HOUR_PX = 26; // week view
 const DAY_MIN = 1440;
 const OFF_COLOR = "#B1B1B9";
+// Below this width the week is shown as a day-by-day list instead of a grid.
+const COMPACT_QUERY = "(max-width: 720px)";
 
 function pct(min) {
   return `${(Math.max(0, Math.min(DAY_MIN, min)) / DAY_MIN) * 100}%`;
@@ -65,6 +68,8 @@ class HometablePanel extends LitElement {
     _toast: { state: true },
     _now: { state: true },
     _filtersOpen: { state: true },
+    _offerReset: { state: true },
+    _compact: { state: true },
   };
 
   constructor() {
@@ -86,6 +91,10 @@ class HometablePanel extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this._media = window.matchMedia(COMPACT_QUERY);
+    this._onMedia = () => (this._compact = this._media.matches);
+    this._onMedia();
+    this._media.addEventListener("change", this._onMedia);
     this._tick = setInterval(() => {
       const before = this._now;
       this._now = this._zoneNow();
@@ -98,9 +107,9 @@ class HometablePanel extends LitElement {
       if (ev.key !== "Escape") return;
       if (this._editor) {
         const editor = this.renderRoot.querySelector("hometable-editor");
-        if (editor?.dirty) this._showToast(this._t.unsaved);
+        if (editor) editor.requestClose({ escape: true });
         else this._editor = null;
-      } else if (this._detailKey) this._detailKey = null;
+      } else if (this._detailKey) this._closeDetail();
     };
     window.addEventListener("keydown", this._onKey);
     if (this.hass) this._subscribe();
@@ -108,6 +117,7 @@ class HometablePanel extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this._media?.removeEventListener("change", this._onMedia);
     clearInterval(this._tick);
     clearInterval(this._refreshTimer);
     document.removeEventListener("visibilitychange", this._onVisible);
@@ -143,9 +153,34 @@ class HometablePanel extends LitElement {
         this._fetch();
       }
     }
+    // Remember what had focus when a sheet opens, to give it back on close.
+    const opening =
+      (changed.has("_detailKey") && this._detailKey && !changed.get("_detailKey")) ||
+      (changed.has("_editor") && this._editor && !changed.get("_editor"));
+    if (opening && !this._returnFocus) this._returnFocus = this.shadowRoot?.activeElement || null;
   }
 
-  updated() {
+  updated(changed) {
+    this._moveFocus(changed);
+    this._scrollWeek();
+  }
+
+  async _moveFocus(changed) {
+    if (!changed.has("_detailKey") && !changed.has("_editor")) return;
+    if (this._editor && changed.has("_editor") && !changed.get("_editor")) {
+      const editor = this.renderRoot.querySelector("hometable-editor");
+      await editor?.updateComplete;
+      editor?.renderRoot.querySelector('[role="dialog"]')?.focus();
+    } else if (this._detailKey && changed.has("_detailKey")) {
+      this.renderRoot.querySelector('[role="dialog"]')?.focus();
+    } else if (!this._detailKey && !this._editor) {
+      const target = this._returnFocus;
+      this._returnFocus = null;
+      if (target?.isConnected) target.focus();
+    }
+  }
+
+  _scrollWeek() {
     if (this._view !== "week") {
       this._weekScrolled = false;
       return;
@@ -219,7 +254,9 @@ class HometablePanel extends LitElement {
   }
 
   _color(item) {
-    return this._enabled(item) ? categoryOf(item).color : OFF_COLOR;
+    if (!this._enabled(item)) return OFF_COLOR;
+    const cat = categoryOf(item);
+    return (this.hasAttribute("dark") && cat.dark) || cat.color;
   }
 
   _visibleItems() {
@@ -286,11 +323,23 @@ class HometablePanel extends LitElement {
   }
 
   async _toggle(item) {
-    const service = this._enabled(item) ? "turn_off" : "turn_on";
+    const turningOff = this._enabled(item);
     try {
-      await this.hass.callService("automation", service, { entity_id: item.entity_id });
+      await this.hass.callService("automation", turningOff ? "turn_off" : "turn_on", { entity_id: item.entity_id });
+      // A schedule switched off mid-block never runs its end, so offer to do it now.
+      this._offerReset = turningOff && item.model && item.active_now ? item.key : null;
     } catch (_err) {
       this._showToast(this._t.errToggle);
+    }
+  }
+
+  async _applyEnd(item) {
+    try {
+      await this.hass.callWS({ type: "hometable/apply_end", automation_id: item.id });
+      this._offerReset = null;
+      this._showToast(this._t.resetDone);
+    } catch (err) {
+      this._showToast(err?.message || String(err));
     }
   }
 
@@ -304,20 +353,21 @@ class HometablePanel extends LitElement {
     this._showToast(this._t.errNotLoaded);
   }
 
-  _openEditor({ model = null, date = this._selected, minute = null } = {}) {
+  _openEditor({ model = null, date = this._selected, minute = null, active = false, fingerprint = null } = {}) {
     if (!model) {
       const start = minute === null ? 18 * 60 : (Math.round(minute / 15) * 15) % DAY_MIN;
       model = {
         name: "",
-        days: [WEEKDAY_KEYS[weekdayIndex(date)]],
+        days: [...WEEKDAY_KEYS],
         start: { type: "time", time: minutesToHHMM(start) },
         end: { type: "time", time: minutesToHHMM((start + 120) % DAY_MIN) },
         conditions: [],
+        end_conditions: false,
         targets: [],
       };
     }
     this._detailKey = null;
-    this._editor = { model: structuredClone(model), date: isoDate(date) };
+    this._editor = { model: structuredClone(model), date: isoDate(date), active, fingerprint };
   }
 
   _rulerClick(ev, date) {
@@ -349,12 +399,13 @@ class HometablePanel extends LitElement {
             </button>`
           )}
         </div>
-        <button class="btn primary new" @click=${() => this._openEditor()}>
+        <button class="btn primary new" aria-label=${t.newSchedule} @click=${() => this._openEditor()}>
           <ha-icon icon="mdi:plus"></ha-icon><span>${t.newSchedule}</span>
         </button>
       </div>
       <main class="content">
         ${this._renderControls()}
+        ${this._data?.truncated && !this._error ? html`<p class="note truncated" role="status">${t.truncated}</p>` : nothing}
         ${this._error
           ? html`<div class="state-msg card">
               <p>${t.loadError}</p>
@@ -375,6 +426,8 @@ class HometablePanel extends LitElement {
             .hass=${this.hass}
             .L=${this._L}
             .model=${this._editor.model}
+            ?active=${this._editor.active}
+            .fingerprint=${this._editor.fingerprint}
             .date=${this._editor.date}
             .sun=${this._data?.sun || {}}
             @editor-close=${() => (this._editor = null)}
@@ -396,7 +449,7 @@ class HometablePanel extends LitElement {
     }
     return html`<button
       class="icon-btn"
-      aria-label="Menu"
+      aria-label=${this._t.menu}
       @click=${() => this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }))}
     >
       <ha-icon icon="mdi:menu"></ha-icon>
@@ -433,7 +486,11 @@ class HometablePanel extends LitElement {
           <button class="icon-btn" aria-label=${t.nextWeek} @click=${() => this._setWeek(addDays(this._weekStart, 7))}>
             <ha-icon icon="mdi:chevron-right"></ha-icon>
           </button>
-          <button class="btn today-btn" @click=${() => this._goToday()}>${t.today}</button>
+          ${this._compact
+            ? html`<button class="icon-btn today-icon" aria-label=${t.today} title=${t.today} @click=${() => this._goToday()}>
+                <ha-icon icon="mdi:calendar-today"></ha-icon>
+              </button>`
+            : html`<button class="btn today-btn" @click=${() => this._goToday()}>${t.today}</button>`}
         </div>
         <div class="filters ${this._filtersOpen ? "open" : ""}">
           <label class="search">
@@ -448,7 +505,7 @@ class HometablePanel extends LitElement {
           </label>
           <button
             class="icon-btn filter-toggle"
-            aria-label=${t.allAreas}
+            aria-label=${t.filters}
             aria-expanded=${Boolean(this._filtersOpen)}
             @click=${() => (this._filtersOpen = !this._filtersOpen)}
           >
@@ -468,16 +525,18 @@ class HometablePanel extends LitElement {
               }}
             />${t.showDisabled}
           </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              .checked=${this._groupByArea}
-              @change=${(ev) => {
-                this._groupByArea = ev.target.checked;
-                this._savePrefs();
-              }}
-            />${t.groupByArea}
-          </label>
+          ${this._view === "day"
+            ? html`<label class="check">
+                <input
+                  type="checkbox"
+                  .checked=${this._groupByArea}
+                  @change=${(ev) => {
+                    this._groupByArea = ev.target.checked;
+                    this._savePrefs();
+                  }}
+                />${t.groupByArea}
+              </label>`
+            : nothing}
         </div>
       </div>
     `;
@@ -495,7 +554,7 @@ class HometablePanel extends LitElement {
 
     if (!(this._data?.items || []).some((item) => item.timed)) {
       return html`<div class="state-msg card">
-        <span class="cat big" style="--c:#007FF7"><ha-icon icon="mdi:calendar-clock"></ha-icon></span>
+        <span class="cat big" style=${catStyle("#0069D9")}><ha-icon icon="mdi:calendar-clock"></ha-icon></span>
         <p class="strong">${t.empty}</p>
         <p class="muted">${t.emptyHint}</p>
         <button class="btn primary" @click=${() => this._openEditor()}>${t.newSchedule}</button>
@@ -582,23 +641,27 @@ class HometablePanel extends LitElement {
     const enabled = this._enabled(item);
     const cat = categoryOf(item);
     const color = this._color(item);
+    const summary = occ.length ? this._summary(item, occ) : t.notToday;
+    const label = [item.name, !enabled ? t.disabled : null, item.conditional ? t.onlyIf : null, summary]
+      .filter(Boolean)
+      .join(", ");
     return html`
       <div
         class="row item ${enabled ? "" : "off"} ${occ.length ? "" : "idle"}"
         role="button"
         tabindex="0"
-        aria-label=${item.name}
+        aria-label=${label}
         @click=${() => (this._detailKey = item.key)}
         @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), (this._detailKey = item.key))}
       >
         <div class="label">
-          <span class="cat" style="--c:${color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+          <span class="cat" style=${catStyle(color)}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
           <div class="ltext">
             <div class="name">${item.name}</div>
             <div class="sub">
               ${!enabled ? html`<span class="badge">${t.disabled}</span>` : nothing}
               ${item.conditional ? html`<ha-icon class="cond" icon="mdi:filter-variant" title=${t.onlyIf}></ha-icon>` : nothing}
-              <span class="tnum">${occ.length ? this._summary(item, occ) : t.notToday}</span>
+              <span class="tnum">${summary}</span>
             </div>
           </div>
         </div>
@@ -629,6 +692,7 @@ class HometablePanel extends LitElement {
     const L = this._L;
     const days = Array.from({ length: 7 }, (_, i) => addDays(this._weekStart, i));
     const items = this._visibleItems().filter((item) => item.timed);
+    if (this._compact) return this._renderAgenda(days, items);
     const nowMin = this._nowMin();
     return html`
       <section class="week card">
@@ -738,6 +802,80 @@ class HometablePanel extends LitElement {
     `;
   }
 
+  // ------------------------------------------------ week as a list (phone)
+
+  _renderAgenda(days, items) {
+    const t = this._t;
+    const locale = this._L.lang === "da" ? "da-DK" : "en-GB";
+    return html`
+      <section class="agenda">
+        ${days.map((date) => {
+          const today = this._isToday(date);
+          const rows = this._agendaRows(isoDate(date), items);
+          return html`<div class="aday card ${today ? "today" : ""}">
+            <button
+              class="ahead"
+              @click=${() => {
+                this._selected = date;
+                this._view = "day";
+                this._savePrefs();
+              }}
+            >
+              <span class="adate">${date.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" })}</span>
+              ${today ? html`<span class="badge today">${t.today}</span>` : nothing}
+              <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+            </button>
+            ${rows.length
+              ? rows.map((row) => this._agendaRow(row))
+              : html`<p class="aempty">${t.nothingPlanned}</p>`}
+          </div>`;
+        })}
+      </section>
+    `;
+  }
+
+  /** One row per block or time, but repeating patterns collapse into one row per rule. */
+  _agendaRows(dateIso, items) {
+    const rows = [];
+    for (const item of items) {
+      const patterns = new Map();
+      for (const o of item.occurrences) {
+        if (o.date !== dateIso) continue;
+        if (o.kind === "pattern" || o.kind === "band") {
+          const row = patterns.get(o.rule);
+          const end = o.end_min ?? o.start_min;
+          if (row) {
+            row.first = Math.min(row.first, o.start_min);
+            row.last = Math.max(row.last, end);
+          } else patterns.set(o.rule, { item, rule: o.rule, first: o.start_min, last: end, repeat: true });
+          continue;
+        }
+        rows.push({ item, first: o.start_min, last: o.end_min, start: o.start, end: o.end });
+      }
+      rows.push(...patterns.values());
+    }
+    return rows.sort((a, b) => a.first - b.first || a.item.name.localeCompare(b.item.name));
+  }
+
+  _agendaRow(row) {
+    const { item } = row;
+    const cat = categoryOf(item);
+    const time = row.repeat
+      ? `${minutesToHHMM(row.first)}–${minutesToHHMM(row.last)}`
+      : row.end
+      ? `${row.start}–${row.end}`
+      : row.start;
+    const repeat = row.repeat ? formatRule(item.rules[row.rule], this.hass, this._L, false) : null;
+    return html`<button class="arow ${this._enabled(item) ? "" : "off"}" @click=${() => (this._detailKey = item.key)}>
+      <span class="atime tnum">${time}</span>
+      <span class="cat small" style=${catStyle(this._color(item))}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
+      <span class="atext">
+        <span class="name">${item.name}</span>
+        ${repeat ? html`<span class="sub">${repeat}</span>` : nothing}
+      </span>
+    </button>`;
+  }
+
   // -------------------------------------------------------- event driven
 
   _renderEventDriven() {
@@ -757,7 +895,7 @@ class HometablePanel extends LitElement {
             .map((item) => {
               const cat = categoryOf(item);
               return html`<button class="evrow ${this._enabled(item) ? "" : "off"}" @click=${() => (this._detailKey = item.key)}>
-                <span class="cat small" style="--c:${this._color(item)}"><ha-icon icon=${cat.icon}></ha-icon></span>
+                <span class="cat small" style=${catStyle(this._color(item))}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
                 <span class="evtext">
                   <span class="name">${item.name}</span>
                   <span class="muted">
@@ -792,10 +930,10 @@ class HometablePanel extends LitElement {
     const subtitle = [kind, item.area_name, !available ? t.unavailable : null].filter(Boolean).join(", ");
     const endTargets = item.model?.end ? item.model.targets.filter((target) => target.end.type !== "none") : [];
     return html`
-      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && (this._detailKey = null)}>
-        <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this._closeDetail()}>
+        <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1">
           <header class="sheet-head">
-            <span class="cat" style="--c:${color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+            <span class="cat" style=${catStyle(color)}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
             <h2 id="detail-title">${item.name}<span class="sub">${subtitle}</span></h2>
             ${item.kind === "automation" && available
               ? html`<button
@@ -806,7 +944,7 @@ class HometablePanel extends LitElement {
                   @click=${() => this._toggle(item)}
                 ></button>`
               : nothing}
-            <button class="icon-btn" aria-label=${t.close} @click=${() => (this._detailKey = null)}>
+            <button class="icon-btn" aria-label=${t.close} @click=${() => this._closeDetail()}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>
           </header>
@@ -842,12 +980,16 @@ class HometablePanel extends LitElement {
                   </div>`
               : nothing}
             ${item.conditions.length
-              ? html`<h4 class="section-title">${t.onlyIf}</h4>
+              ? html`<h4 class="section-title">
+                    ${t.onlyIf}${item.model?.end
+                      ? html`<span class="hint">${item.model.end_conditions ? t.condBoth : t.condStartOnly}</span>`
+                      : nothing}
+                  </h4>
                   <div class="card rows">
                     ${item.conditions.map((c) => {
                       const look = conditionLook(c);
                       return html`<div class="rowline">
-                        <span class="cat small" style="--c:${look.color}"><ha-icon icon=${look.icon}></ha-icon></span>
+                        <span class="cat small" style=${catStyle(look.color)}><ha-icon icon=${look.icon}></ha-icon></span>
                         <span class="grow">${t.onlyIfPrefix} ${formatCondition(c, this.hass, L)}</span>
                       </div>`;
                     })}
@@ -870,6 +1012,12 @@ class HometablePanel extends LitElement {
                 </div>`
               : nothing}
             ${item.managed && !item.model ? html`<p class="note">${t.editedOutside}</p>` : nothing}
+            ${this._offerReset === item.key
+              ? html`<div class="note reset">
+                  <span>${t.offerReset}</span>
+                  <button class="btn primary" @click=${() => this._applyEnd(item)}>${t.resetNow}</button>
+                </div>`
+              : nothing}
           </div>
           <footer class="sheet-foot">
             ${item.edit_url
@@ -878,7 +1026,7 @@ class HometablePanel extends LitElement {
                 </button>`
               : nothing}
             ${item.model
-              ? html`<button class="btn primary" @click=${() => this._openEditor({ model: item.model })}>
+              ? html`<button class="btn primary" @click=${() => this._openEditor({ model: item.model, active: item.active_now, fingerprint: item.fingerprint })}>
                   <ha-icon icon="mdi:pencil"></ha-icon>${t.edit}
                 </button>`
               : nothing}
@@ -886,6 +1034,11 @@ class HometablePanel extends LitElement {
         </section>
       </div>
     `;
+  }
+
+  _closeDetail() {
+    this._detailKey = null;
+    this._offerReset = null;
   }
 
   _renderEventCard(item, rule, color) {
@@ -1019,7 +1172,7 @@ class HometablePanel extends LitElement {
         color: var(--tp-text);
       }
       .daychips button.today .dnum {
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .daychips button[aria-selected="true"] .dnum,
       .daychips button[aria-selected="true"] .dname {
@@ -1232,6 +1385,84 @@ class HometablePanel extends LitElement {
         --mdc-icon-size: 14px;
         flex: none;
       }
+      /* ---- week as a list (phone) ---- */
+      .agenda {
+        display: grid;
+        gap: 10px;
+      }
+      .aday {
+        overflow: hidden;
+      }
+      .ahead {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 12px 12px 8px 16px;
+        border: none;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .adate {
+        flex: 1;
+        font-weight: 600;
+        font-size: 15px;
+      }
+      .adate::first-letter {
+        text-transform: uppercase;
+      }
+      .aday.today .adate {
+        color: var(--tp-accent-ink);
+      }
+      .badge.today {
+        background: color-mix(in srgb, var(--tp-accent) 12%, transparent);
+        color: var(--tp-accent-ink);
+      }
+      .aempty {
+        margin: 0;
+        padding: 0 16px 14px;
+        color: var(--tp-muted);
+        font-size: 14px;
+      }
+      .arow {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        min-height: 48px;
+        padding: 6px 12px 6px 16px;
+        border: none;
+        border-top: 1px solid var(--tp-line);
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .atime {
+        flex: none;
+        width: 92px;
+        font-size: 14px;
+        color: var(--tp-muted);
+      }
+      .atext {
+        display: grid;
+        flex: 1;
+        min-width: 0;
+      }
+      .atext .name {
+        font-weight: 500;
+        font-size: 15px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .atext .sub {
+        font-size: 13px;
+        color: var(--tp-muted);
+      }
+      .arow.off .name {
+        color: var(--tp-muted);
+      }
       .badge {
         flex: none;
         padding: 0 7px;
@@ -1341,7 +1572,7 @@ class HometablePanel extends LitElement {
         color: var(--tp-text);
       }
       .whead.today span + span {
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .week-scroll {
         max-height: calc(100vh - 260px);
@@ -1534,10 +1765,18 @@ class HometablePanel extends LitElement {
         color: var(--tp-muted);
       }
       .detail .rowline .cat ha-icon {
-        color: #fff;
+        color: var(--on, #fff);
       }
       .lastrun {
         margin-top: 16px;
+      }
+      .note.truncated {
+        margin: 0 0 12px;
+      }
+      .note.reset {
+        display: grid;
+        gap: 10px;
+        justify-items: start;
       }
       .note {
         margin: 16px 0 0;
@@ -1627,8 +1866,8 @@ class HometablePanel extends LitElement {
           flex: 1;
           padding: 5px 0;
         }
-        .today-btn {
-          display: none;
+        .today-icon {
+          color: var(--tp-accent-ink);
         }
         .search {
           flex: 1;
@@ -1641,7 +1880,7 @@ class HometablePanel extends LitElement {
           color: var(--tp-muted);
         }
         .filter-toggle[aria-expanded="true"] {
-          color: var(--tp-accent);
+          color: var(--tp-accent-ink);
         }
         .filters > select,
         .filters > .check {

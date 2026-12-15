@@ -2,10 +2,10 @@
 
 import copy
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hometable.const import DOMAIN
 from custom_components.hometable.schedule_model import to_automation, validate_model
@@ -201,3 +201,228 @@ def test_schedule_fallback_for_older_home_assistant() -> None:
     schedule = _read_schedule(OldSchedule())
     assert schedule["monday"][0]["to"] == dtime(16, 0)
     assert schedule["sunday"] == []
+
+
+async def test_hand_edited_schedule_still_shows_its_weekdays(hass: HomeAssistant, hass_ws_client) -> None:
+    """Regression: a Mon-Fri schedule edited by hand showed events on weekends too."""
+    await _setup(hass)
+    component = hass.data["entity_components"]["automation"]
+    entity = next(e for e in component.entities if e.unique_id == MANAGED_ID)
+    entity.raw_config = {**entity.raw_config, "variables": {"keep": "me"}}
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 7})
+    msg = await client.receive_json()
+    item = next(i for i in msg["result"]["items"] if i["id"] == MANAGED_ID)
+    assert item["model"] is None
+    assert {o["date"] for o in item["occurrences"]} <= {
+        "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
+    }
+    assert item["conditional"]
+
+
+async def test_build_refuses_sun_offset_across_midnight(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    model = {
+        **copy.deepcopy(EVENING),
+        "days": ["fri"],
+        "start": {"type": "sun", "event": "sunset", "offset": 150},
+        "end": {"type": "time", "time": "06:00"},
+    }
+    await client.send_json({"id": 1, "type": "hometable/build", "model": model})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "sun_crosses_midnight"
+
+
+
+RUNNING_ID = "hometable_aa00bb11cc22"
+RUNNING = {
+    "name": "Kører nu",
+    "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    "start": {"type": "time", "time": "11:30"},
+    "end": {"type": "time", "time": "12:30"},
+    "targets": [
+        {"entity_id": "light.stue", "start": {"type": "on"}, "end": {"type": "off"}},
+        {"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}},
+    ],
+}
+
+
+def _fix_local_now(monkeypatch, when: str) -> None:
+    """Pin "now" for Hometable only (freezing all time breaks the test auth tokens)."""
+    from datetime import datetime
+
+    from homeassistant.util import dt as dt_util
+
+    fixed = datetime.fromisoformat(when)
+    monkeypatch.setattr(dt_util, "now", lambda time_zone=None: fixed)
+
+
+async def test_running_schedule_edit_offers_to_reset_devices(
+    hass: HomeAssistant, hass_ws_client, monkeypatch
+) -> None:
+    """Regression: editing a running schedule left devices on until tomorrow."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-14T12:00:00+01:00")
+    model = validate_model(copy.deepcopy(RUNNING))
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hometable/overview"})
+    items = (await client.receive_json())["result"]["items"]
+    assert next(i for i in items if i["id"] == RUNNING_ID)["active_now"]
+
+    # Removing a device while it runs: only that device needs its default state.
+    edited = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "targets": [RUNNING["targets"][0]]}
+    await client.send_json({"id": 2, "type": "hometable/build", "model": edited})
+    assert (await client.receive_json())["result"]["stale_entities"] == ["switch.kaffe"]
+
+    # Ending before now: every device needs its default state.
+    moved = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "end": {"type": "time", "time": "11:50"}}
+    await client.send_json({"id": 3, "type": "hometable/build", "model": moved})
+    stale = (await client.receive_json())["result"]["stale_entities"]
+    assert sorted(stale) == ["light.stue", "switch.kaffe"]
+
+    # A change that keeps it running needs nothing.
+    later = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "end": {"type": "time", "time": "13:00"}}
+    await client.send_json({"id": 4, "type": "hometable/build", "model": later})
+    assert (await client.receive_json())["result"]["stale_entities"] == []
+
+    # Applying the default state calls exactly the end services.
+    calls = []
+    hass.services.async_register("light", "turn_off", calls.append)
+    hass.services.async_register("switch", "turn_off", calls.append)
+    await client.send_json(
+        {"id": 5, "type": "hometable/apply_end", "automation_id": RUNNING_ID, "entity_ids": ["switch.kaffe"]}
+    )
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    assert msg["result"]["applied"] == ["switch.kaffe"]
+    assert [(c.domain, c.service, c.data["entity_id"]) for c in calls] == [
+        ("switch", "turn_off", "switch.kaffe")
+    ]
+
+
+async def test_not_running_needs_no_reset(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-14T15:00:00+01:00")
+    model = validate_model(copy.deepcopy(RUNNING))
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    edited = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "targets": [RUNNING["targets"][0]]}
+    await client.send_json({"id": 1, "type": "hometable/build", "model": edited})
+    assert (await client.receive_json())["result"]["stale_entities"] == []
+
+
+async def test_apply_end_refuses_unknown_and_non_admin(
+    hass: HomeAssistant, hass_ws_client, hass_read_only_access_token
+) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": "1001"})
+    assert (await client.receive_json())["error"]["code"] == "not_found"
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    await reader.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": MANAGED_ID})
+    assert (await reader.receive_json())["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize("start", ["9999-12-31", "0001-01-01", "1990-01-01"])
+async def test_overview_rejects_far_off_dates(hass: HomeAssistant, hass_ws_client, start) -> None:
+    """Regression: a start near date.max made the date arithmetic overflow."""
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": start, "days": 14})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"
+
+
+async def test_overview_is_bounded(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
+    """Lots of time triggers must not produce an unbounded payload."""
+    from custom_components.hometable import overview
+
+    monkeypatch.setattr(overview, "MAX_OCCURRENCES_PER_ITEM", 30)
+    monkeypatch.setattr(overview, "MAX_OCCURRENCES_TOTAL", 40)
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    times = [f"{h:02d}:{m:02d}:00" for h in range(24) for m in (0, 30)]
+    many = {
+        "id": "1001",
+        "alias": "Mange tider",
+        # Duplicates are dropped before expanding.
+        "triggers": [{"trigger": "time", "at": t} for t in times + times],
+        "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.stue"}}],
+    }
+    other = {**many, "id": "1002", "alias": "Flere tider"}
+    assert await async_setup_component(hass, "automation", {"automation": [many, other]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 7})
+    result = (await client.receive_json())["result"]
+    first, second = (next(i for i in result["items"] if i["id"] == key) for key in ("1001", "1002"))
+    assert len(first["rules"]) == 48
+    assert len(first["occurrences"]) == 30 and first["truncated"]
+    assert first["occurrences"][0]["date"] == "2026-12-14"
+    assert len(second["occurrences"]) == 10 and second["truncated"]
+    assert result["truncated"]
+
+
+async def test_changes_made_elsewhere_are_not_overwritten(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 7})
+    item = next(i for i in (await client.receive_json())["result"]["items"] if i["id"] == MANAGED_ID)
+    assert item["fingerprint"]
+    model = {**item["model"], "name": "Nyt navn"}
+
+    await client.send_json(
+        {"id": 2, "type": "hometable/build", "model": model, "fingerprint": item["fingerprint"]}
+    )
+    assert (await client.receive_json())["success"]
+    await client.send_json(
+        {"id": 3, "type": "hometable/check", "automation_id": MANAGED_ID, "fingerprint": item["fingerprint"]}
+    )
+    assert (await client.receive_json())["success"]
+
+    stale = "0000000000000000"
+    await client.send_json({"id": 4, "type": "hometable/build", "model": model, "fingerprint": stale})
+    assert (await client.receive_json())["error"]["code"] == "changed_elsewhere"
+    await client.send_json(
+        {"id": 5, "type": "hometable/check", "automation_id": MANAGED_ID, "fingerprint": stale}
+    )
+    assert (await client.receive_json())["error"]["code"] == "changed_elsewhere"
+
+
+async def test_edit_url_is_escaped(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    odd = {
+        "id": "../../x?y#z",
+        "alias": "Mærkeligt id",
+        "triggers": [{"trigger": "time", "at": "07:00:00"}],
+        "actions": [],
+    }
+    assert await async_setup_component(hass, "automation", {"automation": [odd]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 1})
+    item = next(i for i in (await client.receive_json())["result"]["items"] if i["name"] == "Mærkeligt id")
+    assert item["edit_url"] == "/config/automation/edit/..%2F..%2Fx%3Fy%23z"
