@@ -31,5 +31,7 @@ SCHEDULE_WEEKDAYS: Final = (
 )
 
 MAX_DAYS: Final = 14
+# How far from today the panel may ask for a timeline.
+MAX_YEARS_AWAY: Final = 10
 # A time_pattern that fires more often than this per day is drawn as a band.
 MAX_DOTS_PER_DAY: Final = 48

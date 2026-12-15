@@ -4,6 +4,7 @@ import copy
 
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hometable.const import DOMAIN
@@ -337,3 +338,14 @@ async def test_apply_end_refuses_unknown_and_non_admin(
     reader = await hass_ws_client(hass, hass_read_only_access_token)
     await reader.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": MANAGED_ID})
     assert (await reader.receive_json())["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.parametrize("start", ["9999-12-31", "0001-01-01", "1990-01-01"])
+async def test_overview_rejects_far_off_dates(hass: HomeAssistant, hass_ws_client, start) -> None:
+    """Regression: a start near date.max made the date arithmetic overflow."""
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": start, "days": 14})
+    msg = await client.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "invalid_format"

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import timedelta
+import math
 import re
 import secrets
 from typing import Any
@@ -102,6 +103,14 @@ POINT_SCHEMA = _by_type({
     ),
 })
 
+def _finite(value: Any) -> float:
+    """A real number: NaN and infinity would end up in automations.yaml."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise vol.Invalid("must be a finite number")
+    return number
+
+
 _SIMPLE_ACTION = {
     kind: vol.Schema({vol.Required("type"): kind})
     for kind in ("off", "open", "close", "activate", "none")
@@ -125,9 +134,7 @@ ACTION_SCHEMA = _by_type({
         {
             vol.Required("type"): "temperature",
             # Wide enough for both °C and °F; the thermostat enforces its own limits.
-            vol.Required("temperature"): vol.All(
-                vol.Coerce(float), vol.Range(min=4, max=95)
-            ),
+            vol.Required("temperature"): vol.All(_finite, vol.Range(min=4, max=95)),
         }
     ),
 })
@@ -137,7 +144,9 @@ _NUMERIC_CONDITION = {
         {
             vol.Required("type"): kind,
             vol.Required("entity_id"): vol.Match(ENTITY_RE),
-            vol.Required("value"): vol.Coerce(float),
+            vol.Required("value"): vol.All(
+                _finite, vol.Range(min=-1_000_000, max=1_000_000)
+            ),
         }
     )
     for kind in ("below", "above")
