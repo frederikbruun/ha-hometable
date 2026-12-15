@@ -25,10 +25,12 @@ def card_details_allowed(hass: HomeAssistant) -> bool:
 
 
 def _at(day: str, minute: int) -> datetime:
+    """The wall-clock time `minute` on `day` (minutes count clock time, not elapsed time)."""
     zone = dt_util.get_default_time_zone()
-    midnight = datetime.combine(date.fromisoformat(day), time(0), tzinfo=zone)
-    # Through UTC, so a change to or from summer time lands on the right hour.
-    return dt_util.as_local(dt_util.as_utc(midnight) + timedelta(minutes=minute))
+    days, minute = divmod(minute, 24 * 60)  # 24:00 is midnight of the next day
+    return datetime.combine(
+        date.fromisoformat(day) + timedelta(days=days), time(minute // 60, minute % 60), tzinfo=zone
+    )
 
 
 def _domain(item: dict[str, Any]) -> str | None:

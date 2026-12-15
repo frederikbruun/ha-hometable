@@ -186,12 +186,16 @@ class HometablePanel extends LitElement {
 
   // ---------------------------------------------------- planned vs actual
 
-  /** ISO time of local midnight on a date, in Home Assistant's time zone. */
-  _zonedMidnight(dateIso) {
+  /**
+   * The moment a wall-clock time happens on a date in Home Assistant's time
+   * zone. Minutes are clock minutes, so on summer-time days 07:00 is still 07:00.
+   */
+  _zonedTime(dateIso, minute = 0) {
     const zone = this.hass.config.time_zone;
     const [y, m, d] = dateIso.split("-").map(Number);
-    let utc = Date.UTC(y, m - 1, d);
-    for (let i = 0; i < 2; i++) {
+    const wanted = Date.UTC(y, m - 1, d, Math.floor(minute / 60), minute % 60);
+    let utc = wanted;
+    for (let i = 0; i < 3; i++) {
       const parts = Object.fromEntries(
         new Intl.DateTimeFormat("en-US", {
           timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
@@ -199,7 +203,7 @@ class HometablePanel extends LitElement {
         }).formatToParts(new Date(utc)).map((p) => [p.type, p.value])
       );
       const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
-      utc -= shown - Date.UTC(y, m - 1, d);
+      utc += wanted - shown;
     }
     return new Date(utc);
   }
@@ -216,8 +220,8 @@ class HometablePanel extends LitElement {
       .filter((item) => item.kind === "automation" && item.occurrences.some((o) => o.date === dateIso))
       .map((item) => item.entity_id);
     if (!entityIds.length) return;
-    const start = this._zonedMidnight(dateIso);
-    const end = new Date(Math.min(start.getTime() + 86400000 + 3600000, Date.now()));
+    const start = this._zonedTime(dateIso, 0);
+    const end = new Date(Math.min(this._zonedTime(dateIso, 24 * 60).getTime() + 3600000, Date.now()));
     try {
       const entries = await this.hass.callWS({
         type: "logbook/get_events",
@@ -243,7 +247,7 @@ class HometablePanel extends LitElement {
     if (!runs || runs.unavailable || runs.date !== isoDate(this._selected) || item.kind !== "automation") return null;
     // Switched off or paused: not running is expected, so nothing to report.
     if (!this._enabled(item) || item.paused_until) return null;
-    const planned = runs.start + minute * 60000;
+    const planned = this._zonedTime(runs.date, minute).getTime();
     if (planned > Date.now() - 60000) return null;
     const hits = runs.byEntity[item.entity_id] || [];
     const hit = hits.find((when) => Math.abs(when - planned) <= 3 * 60000);
@@ -1504,7 +1508,7 @@ class HometablePanel extends LitElement {
   _vacationBanner() {
     const pauses = this._data?.pauses || [];
     const t = this._t;
-    const dayStart = new Date(`${isoDate(this._selected)}T12:00:00`);
+    const dayStart = this._zonedTime(isoDate(this._selected), 12 * 60);
     const hit = pauses.find(
       (p) => p.targets === "all" && new Date(p.start) <= dayStart && (!p.end || new Date(p.end) > dayStart)
     );
