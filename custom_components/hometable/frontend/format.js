@@ -113,6 +113,8 @@ export function formatCondition(cond, hass, L) {
       return da ? "en skabelon er sand" : "a template is true";
     case "or":
       return da ? "én af flere betingelser er opfyldt" : "one of several conditions is met";
+    case "in_actions":
+      return da ? "betingelserne inde i handlingerne er opfyldt" : "the conditions inside the actions are met";
     case "not":
       return da ? "en betingelse ikke er opfyldt" : "a condition is not met";
     default:

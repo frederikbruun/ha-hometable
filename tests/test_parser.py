@@ -302,3 +302,37 @@ def test_trailing_newline_is_not_a_time():
     assert parse_time("06:30\n") == time(6, 30)  # whitespace is stripped
     parsed = parse_automation({"triggers": [{"trigger": "time", "at": "light.x\n"}]})
     assert not parsed.rules
+
+
+def test_trigger_id_branches_limit_weekdays():
+    """Regression: weekday conditions inside choose branches were ignored."""
+    parsed = p(
+        """
+        triggers:
+          - {trigger: time, at: "07:00", id: morning}
+          - {trigger: time, at: "22:00", id: night}
+        actions:
+          - choose:
+              - conditions:
+                  - {condition: trigger, id: morning}
+                  - {condition: time, weekday: [mon, tue, wed, thu, fri]}
+                sequence: [{action: light.turn_on, target: {entity_id: light.a}}]
+              - conditions:
+                  - {condition: trigger, id: night}
+                sequence: [{action: light.turn_off, target: {entity_id: light.a}}]
+        """
+    )
+    assert [sorted(r.weekdays) for r in parsed.rules] == [[0, 1, 2, 3, 4], list(range(7))]
+    assert not parsed.conditional
+
+
+def test_other_conditions_in_actions_mark_conditional():
+    for actions in (
+        "[{condition: state, entity_id: person.fred, state: home}, {action: light.turn_on}]",
+        "[{if: [{condition: state, entity_id: sun.sun, state: below_horizon}], then: []}]",
+        "[{choose: [{conditions: [{condition: state, entity_id: x.y, state: 'on'}], sequence: []}]}]",
+        "[{choose: [{conditions: [{condition: trigger, id: a}, {condition: state, entity_id: x.y, state: 'on'}], sequence: []}]}]",
+    ):
+        parsed = p(f"triggers: [{{trigger: time, at: '07:00', id: a}}]\nactions: {actions}")
+        assert parsed.conditional, actions
+        assert {"type": "in_actions"} in parsed.conditions

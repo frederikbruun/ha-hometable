@@ -200,3 +200,20 @@ def test_schedule_fallback_for_older_home_assistant() -> None:
     schedule = _read_schedule(OldSchedule())
     assert schedule["monday"][0]["to"] == dtime(16, 0)
     assert schedule["sunday"] == []
+
+
+async def test_hand_edited_schedule_still_shows_its_weekdays(hass: HomeAssistant, hass_ws_client) -> None:
+    """Regression: a Mon-Fri schedule edited by hand showed events on weekends too."""
+    await _setup(hass)
+    component = hass.data["entity_components"]["automation"]
+    entity = next(e for e in component.entities if e.unique_id == MANAGED_ID)
+    entity.raw_config = {**entity.raw_config, "variables": {"keep": "me"}}
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 7})
+    msg = await client.receive_json()
+    item = next(i for i in msg["result"]["items"] if i["id"] == MANAGED_ID)
+    assert item["model"] is None
+    assert {o["date"] for o in item["occurrences"]} <= {
+        "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18",
+    }
+    assert item["conditional"]
