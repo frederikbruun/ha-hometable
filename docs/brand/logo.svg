@@ -2,20 +2,19 @@
 <g>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#7692C7"/>
-      <stop offset="1" stop-color="#5774A9"/>
+      <stop offset="0" stop-color="#5E7DF0"/>
+      <stop offset="1" stop-color="#3F5CD6"/>
     </linearGradient>
   </defs>
   <rect width="256" height="256" rx="58" fill="url(#bg)"/>
-  <!-- House: roof and walls in one rounded shape -->
-  <path d="M128 40 L216 112 Q222 117 216 120 L204 120 L204 200 Q204 214 190 214 L66 214 Q52 214 52 200 L52 120 L40 120 Q34 117 40 112 Z"
-        fill="#FFFFFF" stroke="#FFFFFF" stroke-width="10" stroke-linejoin="round"/>
-  <!-- Timetable: two tracks with blocks, and the now marker -->
-  <rect x="72" y="132" width="112" height="24" rx="12" fill="#E5E8EB"/>
-  <rect x="72" y="132" width="66" height="24" rx="12" fill="#E3C067"/>
-  <rect x="72" y="170" width="112" height="24" rx="12" fill="#E5E8EB"/>
-  <rect x="114" y="170" width="70" height="24" rx="12" fill="#9D87B8"/>
-  <rect x="148" y="122" width="8" height="82" rx="4" fill="#34405A"/>
+  <!-- House outline with two timeline tracks and a now marker. -->
+  <path d="M60 116 L128 58 L196 116 V194 Q196 206 184 206 H72 Q60 206 60 194 Z" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linejoin="round"/>
+  <rect x="84" y="124" width="88" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.28"/>
+  <rect x="84" y="124" width="52" height="20" rx="10" fill="#F8CC2F"/>
+  <rect x="84" y="156" width="88" height="20" rx="10" fill="#FFFFFF" fill-opacity="0.28"/>
+  <rect x="118" y="156" width="54" height="20" rx="10" fill="#D8C8FA"/>
+  <rect x="142" y="112" width="8" height="74" rx="4" fill="#FFFFFF"/>
+  <circle cx="146" cy="110" r="9" fill="#FFFFFF"/>
 </g>
   <text x="296" y="166" font-family="Inter Display, Inter, sans-serif" font-weight="600" font-size="124" letter-spacing="-3" fill="#1C1C1C">Hometable</text>
 </svg>

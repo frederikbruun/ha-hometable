@@ -300,7 +300,7 @@ class HometableCard extends LitElement {
       background: linear-gradient(
         to right,
         color-mix(in srgb, var(--primary-text-color) 9%, transparent) var(--sr, 25%),
-        color-mix(in srgb, #e3c067 22%, transparent) var(--sr, 25%) var(--ss, 75%),
+        color-mix(in srgb, #f8cc2f 22%, transparent) var(--sr, 25%) var(--ss, 75%),
         color-mix(in srgb, var(--primary-text-color) 9%, transparent) var(--ss, 75%)
       );
     }
@@ -372,6 +372,8 @@ class HometableCard extends LitElement {
       background: var(--c);
       color: var(--on, #fff);
       --mdc-icon-size: 18px;
+      /* A soft glow in the badge's own color, kept faint so it suits dark themes too. */
+      box-shadow: 0 2px 8px -3px color-mix(in srgb, var(--c) 60%, transparent);
     }
     .text {
       flex: 1;
