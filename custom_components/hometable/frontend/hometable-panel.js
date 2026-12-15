@@ -36,7 +36,7 @@ const DAY_MIN = 1440;
 const SNAP_MIN = 5;
 const MIN_DRAG_MIN = 15;
 const LONG_PRESS_MS = 350;
-const OFF_COLOR = "#B4B8BE";
+const OFF_COLOR = "#C0BDB9";
 // Below this width the week is shown as a day-by-day list instead of a grid.
 const COMPACT_QUERY = "(max-width: 720px)";
 
@@ -2377,7 +2377,7 @@ class HometablePanel extends LitElement {
       }
       .runmark.miss {
         background: var(--tp-surface);
-        box-shadow: inset 0 0 0 2px #d93f0b;
+        box-shadow: inset 0 0 0 2px #c0614f;
       }
       .runmark.static {
         position: static;
@@ -2412,11 +2412,11 @@ class HometablePanel extends LitElement {
         );
       }
       .badge.paused {
-        background: color-mix(in srgb, #1f9f81 16%, transparent);
-        color: #17745d;
+        background: color-mix(in srgb, #6a9f90 16%, transparent);
+        color: #2c6053;
       }
       :host([dark]) .badge.paused {
-        color: #7bd9bd;
+        color: #9bd1c2;
       }
       .sub2 {
         display: block;
@@ -2452,7 +2452,7 @@ class HometablePanel extends LitElement {
         text-align: left;
         color: inherit;
         cursor: pointer;
-        background: color-mix(in srgb, #1f9f81 12%, var(--tp-surface));
+        background: color-mix(in srgb, #6a9f90 12%, var(--tp-surface));
       }
       .note.offer .actions {
         display: flex;
@@ -2475,7 +2475,7 @@ class HometablePanel extends LitElement {
         margin: 16px 0 0;
         padding: 12px 14px;
         border-radius: 12px;
-        background: color-mix(in srgb, #f5ae39 16%, var(--tp-surface));
+        background: color-mix(in srgb, #b88c55 16%, var(--tp-surface));
         font-size: 14px;
       }
 

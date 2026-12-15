@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3283EE"/>
-      <stop offset="1" stop-color="#1A62D2"/>
+      <stop offset="0" stop-color="#7692C7"/>
+      <stop offset="1" stop-color="#5774A9"/>
     </linearGradient>
   </defs>
   <rect width="256" height="256" rx="58" fill="url(#bg)"/>
@@ -10,9 +10,9 @@
   <circle cx="128" cy="128" r="78" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="28"/>
   <g fill="none" stroke-width="28" transform="rotate(-90 128 128)">
     <!-- 06:30-09:40, 10:00-12:00 and 19:00-23:00 -->
-    <circle cx="128" cy="128" r="78" stroke="#F5AE39" stroke-dasharray="63.7 490.1" stroke-dashoffset="-132.3"/>
-    <circle cx="128" cy="128" r="78" stroke="#7BD9BD" stroke-dasharray="39.2 490.1" stroke-dashoffset="-205.8"/>
-    <circle cx="128" cy="128" r="78" stroke="#C4B5FD" stroke-dasharray="83.3 490.1" stroke-dashoffset="-387.2"/>
+    <circle cx="128" cy="128" r="78" stroke="#F0CA9B" stroke-dasharray="63.7 490.1" stroke-dashoffset="-132.3"/>
+    <circle cx="128" cy="128" r="78" stroke="#ADDEC7" stroke-dasharray="39.2 490.1" stroke-dashoffset="-205.8"/>
+    <circle cx="128" cy="128" r="78" stroke="#D3C6ED" stroke-dasharray="83.3 490.1" stroke-dashoffset="-387.2"/>
   </g>
   <!-- Quarter ticks (00, 06, 12, 18) and the hand at the current time (about 15:30). -->
   <g stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="7" stroke-linecap="round">
