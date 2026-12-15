@@ -333,7 +333,8 @@ export const sheet = css`
   .sheet-head {
     position: sticky;
     top: 0;
-    z-index: 1;
+    /* Above the markers of the timeline that scrolls under it. */
+    z-index: 5;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -359,6 +360,7 @@ export const sheet = css`
   .sheet-foot {
     position: sticky;
     bottom: 0;
+    z-index: 5;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
