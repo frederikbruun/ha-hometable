@@ -17,6 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
+from .conflicts import device_entities, find_conflicts
 from .const import (
     MAX_OCCURRENCES_PER_ITEM,
     MAX_OCCURRENCES_TOTAL,
@@ -221,6 +222,9 @@ def _automation_item(
         "conditions": conditions,
         "conditional": conditional,
         "actions": parsed.actions,
+        "targets": device_entities(
+            [t["entity_id"] for t in model["targets"]] if model is not None else parsed.entities
+        ),
         "event_triggers": parsed.event_triggers,
         "managed": managed,
         "model": model,
@@ -287,6 +291,7 @@ def _schedule_items(hass: HomeAssistant, start: date, days: int) -> list[dict[st
                 "conditions": [],
                 "conditional": False,
                 "actions": [],
+                "targets": [],
                 "event_triggers": [],
                 "managed": False,
                 "model": None,
@@ -311,6 +316,9 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         limit = max(min(budget, MAX_OCCURRENCES_PER_ITEM), 0)
         item["occurrences"], item["truncated"] = _capped(item["occurrences"], limit)
         budget -= len(item["occurrences"])
+    conflicts = find_conflicts(items)
+    for item in items:
+        item["conflicts"] = conflicts.get(item["key"], [])
     return {
         "generated_at": dt_util.now().isoformat(),
         "timezone": str(dt_util.get_default_time_zone()),
@@ -320,3 +328,26 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         "items": items,
         "truncated": any(item["truncated"] for item in items),
     }
+
+
+CONFLICT_CHECK_DAYS = 7
+
+
+def conflicts_for_model(hass: HomeAssistant, model: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a schedule being edited would clash with over the coming week."""
+    start = dt_util.now().date()
+    others = [
+        item
+        for item in build_overview(hass, start, CONFLICT_CHECK_DAYS)["items"]
+        if not (model.get("id") and item.get("id") == model["id"])
+    ]
+    draft = {
+        "key": "__draft__",
+        "name": model.get("name") or "",
+        "enabled": True,
+        "targets": device_entities([t["entity_id"] for t in model["targets"]]),
+        "occurrences": expand_rules(
+            [model_rule(model)], None, start, CONFLICT_CHECK_DAYS, make_resolvers(hass)
+        ),
+    }
+    return find_conflicts([draft, *others]).get("__draft__", [])
