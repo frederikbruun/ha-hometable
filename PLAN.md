@@ -359,3 +359,17 @@ v0.5.0
 - **Kort:** `hometable-card` indlæses for alle via `frontend.add_extra_js_url`. `hometable/card` kræver kun login og sender navn, ikon, enhedstype og tider for i dag og i morgen. Handlinger sendes kun, når en admin har slået `card_details` til (integrationens options, sat fra Indstillinger i panelet). Konfiguration og betingelser sendes aldrig. Testet med en rigtig bruger, der ikke er admin.
 - **Planlagt vs. kørt:** ændret i forhold til planen. Det bygger på logbogen (`logbook/get_events`, hændelsen `automation_triggered`), ikke på `last_triggered`-historik, fordi HA ikke gemmer `last_triggered` i recorderen. En kørsel tæller, hvis den ligger inden for ±3 min af det planlagte tidspunkt. For Hometable-tidsplaner betyder "kørt", at automationen blev udløst; ugedage og betingelser afgøres inde i den, så detaljearket linker til traces. `stored_traces` blev ikke ændret, så det gemte format er det samme.
 - Panelet slår markeringer fra for automationer, der er slået fra eller sat på pause, og når logbogen ikke findes.
+- **Review (separat agent, v0.3–v0.5):** ingen sikkerhedsfund. Ti fejl er rettet:
+  1. tider omkring sommertid regnes nu i lokal vægtid;
+  2. håndredigerede forskydninger bliver ikke længere læst som Hometable-tidsplaner;
+  3. Scheduler-konvertering beholder ugedagene;
+  4. fjernelse af integrationen midt i en pause slår automationerne til igen;
+  5. afstemningen af pauser kører under en lås;
+  6. en automation, der var slået fra før pausen, bliver ikke slået til, når pausen slutter;
+  7. kortet viser natlige tidsplaner som kørende;
+  8. `script.turn_off` læses ikke som et script;
+  9. afstemningen venter på `async_at_started`;
+  10. sol-trin tjekkes mod rigtige soltider, når tidsplanen gemmes.
+- **Mindre review-fund, også rettet:** for mange pauser afvises (de smides ikke væk); utilgængelige automationer ved pausens slut håndteres; mål, der ikke er automationer, afvises; kortets dobbelte løkke er fjernet; skabeloner og lysstyrke 0 håndteres i konverteringen; ferie-banneret bruger HA's tidszone; editorens konflikttjek springer pauserede automationer over.
+- **Åbent:** pause-arkets standarddatoer bruger browserens tidszone; editorens konflikttjek ser ikke på trin; Scheduler `end_conditions` konverteres ikke; ferietilstand kan ikke fravælges for enkelte automationer.
+- Testet mod HA 2026.2 og 2026.10 (Python 3.14).
