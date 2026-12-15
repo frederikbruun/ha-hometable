@@ -383,6 +383,7 @@ def conflicts_for_model(
         for item in build_overview(hass, start, CONFLICT_CHECK_DAYS)["items"]
         if not (model.get("id") and item.get("id") == model["id"])
         and item["key"] not in (exclude or set())
+        and not item.get("paused_until")
     ]
     draft = {
         "key": "__draft__",
