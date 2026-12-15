@@ -23,7 +23,9 @@
 - **Drag to create.** Press and drag on the timeline to draw a block; the editor opens with the times filled in. On a phone, hold your finger down for a moment first. Dragging on a schedule's row also fills in its devices.
 - **Conflict warnings.** When two schedules set the same device at the same time, both rows get a warning, the details say which and when, and the editor warns before you save.
 - **Duplicate** a schedule from its detail view.
-- **Scheduler-component.** Schedules from [nielsfaber's Scheduler](https://github.com/nielsfaber/scheduler-component) are shown on the timeline, and you can convert them to Hometable schedules (a single time, a single slot, or a day split in two). Hometable explains what it can't carry over, and offers to turn the old schedule off.
+- **Steps.** A schedule can change things along the way: on at 07:00, dim to 30 % at 09:00, off at 23:00. Steps show as small marks on the timeline.
+- **Pause and vacation.** Pause one automation for a few days, or every timed automation for a range of dates. Hometable switches them off and turns exactly those back on afterwards, also across restarts. A *Vacation mode* switch does the same until you turn it off, so you can use it on dashboards and in automations. Running schedules can be set to their default state first, so nothing stays on all vacation.
+- **Scheduler-component.** Schedules from [nielsfaber's Scheduler](https://github.com/nielsfaber/scheduler-component) are shown on the timeline, and you can convert them to Hometable schedules, including programmes with several slots, which become steps. Hometable explains what it can't carry over, and offers to turn the old schedule off.
 - **Homey-style schedule editor.** You pick days, a start and an optional end (clock time or sun ± minutes), and one or more devices. Each device gets one action for during the schedule and one for the default state: brightness, color, cover position, temperature, scenes or scripts. Conditions such as "only if someone is home" are optional. They decide whether the schedule starts, and you can choose to check them at the end too. You can also tap the timeline to start a schedule at that time.
 - **Danish and English**, following Home Assistant's language. Light and dark theme. Works on phones.
 
@@ -38,6 +40,10 @@ If you change, switch off or delete a schedule while it is running, its end woul
 | Phone | Week on a phone | Details | Editor |
 |---|---|---|---|
 | ![Phone](docs/day-mobile.png) | ![Week on a phone](docs/week-mobile.png) | ![Details](docs/detail-mobile.png) | ![Editor](docs/editor-mobile.png) |
+
+| Steps | Pause and vacation |
+|---|---|
+| ![A schedule with a step](docs/steps-mobile.png) | ![Pause and vacation](docs/pause-mobile.png) |
 
 ## Installation
 
@@ -74,6 +80,8 @@ Hometable is not affiliated with Homey or Athom.
 - **Træk for at oprette:** tryk og træk på tidslinjen, så åbner editoren med tiderne udfyldt. På mobil holder du fingeren nede et øjeblik først.
 - **Advarsel om konflikter:** styrer to tidsplaner samme enhed på samme tid, får begge en advarsel, og editoren advarer, før du gemmer.
 - **Duplikér** en tidsplan fra detaljevisningen.
+- **Trin:** en tidsplan kan ændre noget undervejs, fx tænd kl. 7, dæmp til 30 % kl. 9 og sluk kl. 23.
+- **Pause og ferie:** sæt én automation på pause i nogle dage, eller alle tidsstyrede automationer i en periode. Hometable slår dem fra og tænder præcis de samme igen bagefter, også efter en genstart. Kontakten *Ferietilstand* gør det samme, indtil du slår den fra.
 - **Scheduler-component:** tidsplaner fra nielsfabers Scheduler vises på tidslinjen og kan konverteres til Hometable. Det, der ikke kan overføres, bliver forklaret.
 - **Forstår** tid, sol med forskydning, `input_datetime`, `time_pattern`, ugedage, tidsvinduer og planlægger-hjælpere.
 - **Detaljer i klart sprog:** hvad enhederne gør under tidsplanen, den standardtilstand de vender tilbage til, betingelser, sidst kørt og til/fra-knap.
