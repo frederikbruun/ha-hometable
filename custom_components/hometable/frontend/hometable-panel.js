@@ -986,7 +986,7 @@ class HometablePanel extends LitElement {
           </div>`
         )}
         ${item.id
-          ? html`<button class="rowline clickable pauserow" @click=${() => this._navigate(`/config/automation/trace/${encodeURIComponent(item.id)}`)}>
+          ? html`<button class="rowline clickable pauserow traceslink" @click=${() => this._navigate(`/config/automation/trace/${encodeURIComponent(item.id)}`)}>
               <ha-icon icon="mdi:timeline-text-outline"></ha-icon>
               <span class="grow">${t.openTraces}</span>
               <ha-icon class="chev" icon="mdi:open-in-new"></ha-icon>
@@ -1382,7 +1382,7 @@ class HometablePanel extends LitElement {
                         <button class="btn" @click=${() => this._resume(item)}>${t.resumeNow}</button>
                       </div>`
                     : item.timed
-                    ? html`<button class="rowline clickable pauserow" @click=${() => (this._pauseSheet = { item })}>
+                    ? html`<button class="rowline clickable pauserow pauseopen" @click=${() => (this._pauseSheet = { item })}>
                         <span class="cat small" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
                         <span class="grow">${t.pauseThis}</span>
                         <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
