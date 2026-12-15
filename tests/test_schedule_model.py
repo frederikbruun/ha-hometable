@@ -398,11 +398,11 @@ def test_overnight_step_moves_to_the_next_day():
     "change",
     [
         {"end": None},
-        {"steps": [{"at": {"type": "time", "time": "23:30"}, "actions": {"light.stue": {"type": "off"}}}]},
+        {"start": {"type": "time", "time": "17:00"}, "steps": [{"at": {"type": "time", "time": "23:30"}, "actions": {"light.stue": {"type": "off"}}}]},
         {"steps": [{"at": {"type": "sun", "event": "sunset", "offset": -10}, "actions": {"light.stue": {"type": "off"}}}]},
         {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {"light.other": {"type": "off"}}}]},
         {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {}}]},
-        {"steps": [
+        {"start": {"type": "time", "time": "17:00"}, "steps": [
             {"at": {"type": "time", "time": "21:00"}, "actions": {"light.stue": {"type": "off"}}},
             {"at": {"type": "time", "time": "20:00"}, "actions": {"light.stue": {"type": "on"}}},
         ]},
@@ -420,3 +420,27 @@ def test_hand_edited_step_is_not_managed():
     config = to_automation(model, AID)
     config["actions"][0]["choose"][1]["sequence"][0]["data"]["transition"] = 5
     assert from_automation(config) is None
+
+
+def test_end_weekdays_edited_by_hand_is_not_managed():
+    """Regression: an end moved to other weekdays was read back as an overnight schedule."""
+    day = {
+        **copy.deepcopy(EVENING),
+        "days": ["mon", "wed"],
+        "start": {"type": "time", "time": "08:00"},
+        "end": {"type": "time", "time": "18:00"},
+    }
+    config = to_automation(validate_model(day), AID)
+    config["actions"][0]["choose"][1]["conditions"][1]["weekday"] = ["tue", "thu"]
+    assert from_automation(config) is None
+
+
+def test_sun_steps_are_left_to_the_save_check():
+    """Regression: steps were ordered with 06:00/18:00 sun times, refusing valid ones."""
+    tropical = {
+        **copy.deepcopy(DIMMED),
+        "start": {"type": "time", "time": "06:30"},
+        "end": {"type": "time", "time": "09:00"},
+        "steps": [{"at": {"type": "sun", "event": "sunrise", "offset": 0}, "actions": {"light.stue": {"type": "off"}}}],
+    }
+    assert validate_model(tropical)["steps"]
