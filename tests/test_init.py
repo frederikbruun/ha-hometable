@@ -381,3 +381,48 @@ async def test_overview_is_bounded(hass: HomeAssistant, hass_ws_client, monkeypa
     assert first["occurrences"][0]["date"] == "2026-12-14"
     assert len(second["occurrences"]) == 10 and second["truncated"]
     assert result["truncated"]
+
+
+async def test_changes_made_elsewhere_are_not_overwritten(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 7})
+    item = next(i for i in (await client.receive_json())["result"]["items"] if i["id"] == MANAGED_ID)
+    assert item["fingerprint"]
+    model = {**item["model"], "name": "Nyt navn"}
+
+    await client.send_json(
+        {"id": 2, "type": "hometable/build", "model": model, "fingerprint": item["fingerprint"]}
+    )
+    assert (await client.receive_json())["success"]
+    await client.send_json(
+        {"id": 3, "type": "hometable/check", "automation_id": MANAGED_ID, "fingerprint": item["fingerprint"]}
+    )
+    assert (await client.receive_json())["success"]
+
+    stale = "0000000000000000"
+    await client.send_json({"id": 4, "type": "hometable/build", "model": model, "fingerprint": stale})
+    assert (await client.receive_json())["error"]["code"] == "changed_elsewhere"
+    await client.send_json(
+        {"id": 5, "type": "hometable/check", "automation_id": MANAGED_ID, "fingerprint": stale}
+    )
+    assert (await client.receive_json())["error"]["code"] == "changed_elsewhere"
+
+
+async def test_edit_url_is_escaped(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    odd = {
+        "id": "../../x?y#z",
+        "alias": "Mærkeligt id",
+        "triggers": [{"trigger": "time", "at": "07:00:00"}],
+        "actions": [],
+    }
+    assert await async_setup_component(hass, "automation", {"automation": [odd]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 1})
+    item = next(i for i in (await client.receive_json())["result"]["items"] if i["name"] == "Mærkeligt id")
+    assert item["edit_url"] == "/config/automation/edit/..%2F..%2Fx%3Fy%23z"

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+import hashlib
 import json
 import logging
+from urllib.parse import quote
 from typing import Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -134,6 +136,14 @@ def _model_conditions(model: dict[str, Any]) -> list[dict[str, Any]]:
     return [describe_condition(condition_config(c)) for c in model["conditions"]]
 
 
+def fingerprint(raw_config: Any) -> str | None:
+    """A short hash of an automation's config, to notice changes made elsewhere."""
+    if raw_config is None:
+        return None
+    data = json.dumps(raw_config, sort_keys=True, default=str)
+    return hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
 def unique_rules(rules: list[TimeRule]) -> list[TimeRule]:
     """Drop duplicate rules (same times and days) and cap how many are kept."""
     seen: set[str] = set()
@@ -202,7 +212,8 @@ def _automation_item(
         "area_id": area_id,
         "area_name": area_name,
         "icon": attributes.get("icon"),
-        "edit_url": f"/config/automation/edit/{unique_id}" if unique_id else None,
+        "edit_url": f"/config/automation/edit/{quote(unique_id, safe='')}" if unique_id else None,
+        "fingerprint": fingerprint(raw),
         "last_triggered": last.isoformat() if isinstance(last, datetime) else last,
         "timed": bool(rules),
         "rules": [rule.as_dict() for rule in rules],

@@ -93,6 +93,7 @@ class HometableEditor extends LitElement {
     _confirmDelete: { state: true },
     _dirs: { state: true },
     active: { type: Boolean },
+    fingerprint: { type: String },
     _stale: { state: true },
     _resetOnDelete: { state: true },
     _confirmDiscard: { state: true },
@@ -737,6 +738,7 @@ class HometableEditor extends LitElement {
   _errorText(err, deleting = false) {
     const t = this.t;
     if (err?.code === "ambiguous_overnight") return t.errOvernight;
+    if (err?.code === "changed_elsewhere") return t.errChanged;
     if (err?.code === "sun_crosses_midnight") return t.errSunMidnight;
     if (err?.code === "edited_outside") return t.editedOutside;
     const status = err?.status_code;
@@ -756,7 +758,11 @@ class HometableEditor extends LitElement {
     this._saving = true;
     this._error = undefined;
     try {
-      const result = await this.hass.callWS({ type: "hometable/build", model: payload });
+      const result = await this.hass.callWS({
+        type: "hometable/build",
+        model: payload,
+        ...(payload.id && this.fingerprint ? { fingerprint: this.fingerprint } : {}),
+      });
       if (result.stale_entities?.length) {
         // The schedule is running and saving would strand some devices: ask first.
         this._stale = result;
@@ -794,6 +800,9 @@ class HometableEditor extends LitElement {
   async _delete() {
     this._saving = true;
     try {
+      if (this.fingerprint) {
+        await this.hass.callWS({ type: "hometable/check", automation_id: this._m.id, fingerprint: this.fingerprint });
+      }
       if (this.active && this._resetOnDelete) {
         await this.hass.callWS({ type: "hometable/apply_end", automation_id: this._m.id });
       }
