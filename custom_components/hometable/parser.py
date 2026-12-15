@@ -20,6 +20,7 @@ _TIME_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*\Z")
 _ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
 _MAX_ACTIONS = 8
 _MAX_DEPTH = 6
+_MAX_ENTITIES = 50
 
 
 # ---------------------------------------------------------------------------
@@ -211,6 +212,7 @@ class ParsedAutomation:
     event_triggers: list[dict[str, Any]] = field(default_factory=list)
     conditions: list[dict[str, Any]] = field(default_factory=list)
     actions: list[dict[str, Any]] = field(default_factory=list)
+    entities: list[str] = field(default_factory=list)
     weekdays: frozenset[int] = ALL_DAYS
     windows: list[TimeWindow] = field(default_factory=list)
     conditional: bool = False
@@ -511,6 +513,40 @@ def _collect_actions(actions: list[Any], found: list[dict[str, Any]], depth: int
             _collect_actions(as_list(action["repeat"].get("sequence")), found, depth + 1)
 
 
+def _walk_entities(actions: list[Any], found: list[str], depth: int) -> None:
+    if depth > _MAX_DEPTH:
+        return
+    for action in actions:
+        if len(found) >= _MAX_ENTITIES or not isinstance(action, dict) or not _enabled(action):
+            continue
+        service = action.get("action", action.get("service"))
+        if isinstance(service, str) and "." in service:
+            targets = action.get("target") or {}
+            data = action.get("data") or {}
+            for value in (
+                targets.get("entity_id") if isinstance(targets, dict) else None,
+                action.get("entity_id"),
+                data.get("entity_id") if isinstance(data, dict) else None,
+            ):
+                found.extend(e for e in _entity_ids(value) if e not in found)
+            continue
+        for option in as_list(action.get("choose")):
+            if isinstance(option, dict):
+                _walk_entities(as_list(option.get("sequence")), found, depth + 1)
+        for key in ("default", "then", "else", "sequence", "parallel"):
+            if key in action:
+                _walk_entities(as_list(action[key]), found, depth + 1)
+        if isinstance(action.get("repeat"), dict):
+            _walk_entities(as_list(action["repeat"].get("sequence")), found, depth + 1)
+
+
+def controlled_entities(actions: list[Any]) -> list[str]:
+    """Every entity the actions call a service on (up to a limit), in order."""
+    found: list[str] = []
+    _walk_entities(actions, found, 0)
+    return found[:_MAX_ENTITIES]
+
+
 def summarize_actions(actions: list[Any]) -> list[dict[str, Any]]:
     """Return up to a handful of service calls with their target entities."""
     found: list[dict[str, Any]] = []
@@ -545,4 +581,5 @@ def parse_automation(raw: dict[str, Any] | None) -> ParsedAutomation:
         rule.weekdays = rule.weekdays & parsed.weekdays
     _apply_action_conditions(parsed, norm["actions"])
     parsed.actions = summarize_actions(norm["actions"])
+    parsed.entities = controlled_entities(norm["actions"])
     return parsed

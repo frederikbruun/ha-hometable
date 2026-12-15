@@ -205,3 +205,144 @@ UI:
 - Tilgængelighed: labels på menu, filtre og +-knap, rækker læser deres resumé op, og fokus flyttes ind i og tilbage fra ark
 
 Stadig åbent (forslag fra reviewet): import fra Scheduler-component, kopiér tidsplan, ferie-/fraværstilstand.
+
+---
+
+# Plan: nye funktioner (v0.3–v0.5)
+
+Skrevet 15. dec. 2026, før der bygges. Godkendt af Fred samme dag: pause gælder alle tidsstyrede automationer, Scheduler-component både vises og kan konverteres, og der bygges i tre udgivelser. Nummereringen nedenfor følger Freds ønskeliste.
+
+## Mål
+
+Hometable går fra at være en oversigt med en simpel editor til at være det sted, man styrer sine tidsplaner fra. Man kan trække en blok ud på tidslinjen, give en tidsplan flere trin og sætte alt på pause, mens man er på ferie. Et kort på dashboardet giver resten af husstanden samme overblik, også dem, der ikke er admin. Det er færdigt, når alle ni punkter er udgivet, og Hometable er sendt til HACS default.
+
+## Validering
+
+Den første bruger er Fred selv. Derefter kommer HACS-brugere, der i dag bruger Scheduler-card eller skriver YAML. For dem er det vigtigste at kunne trække blokke, at kunne lave flere trin og kortet, og importen fra Scheduler-component sænker skiftet. "Planlagt vs. faktisk" er rart at have, men vigtigst for fejlfinding, så den kommer sidst. Derfor deles arbejdet i tre udgivelser, så hver af dem kan bruges med det samme.
+
+## Udgivelser og omfang
+
+**v0.3.0: hurtige gevinster og HACS**
+1. Brand-ikon (`brand/icon.png`, `dark_icon.png`, `logo.png` og @2x i integrationsmappen; HA 2026.3+ viser dem)
+2. Duplikér tidsplan
+3. Advarsel, når to tidsplaner styrer samme enhed på samme tid
+4. Træk og slip for at oprette en blok på tidslinjen, så editoren åbner med start og slut udfyldt
+5. Scheduler-component: vis dens tidsplaner på tidslinjen, og konvertér dem til Hometable-tidsplaner
+6. Ansøgning til HACS default (efter udgivelsen, når HACS-tjekket kører uden `ignore`)
+
+**v0.4.0: flere trin og pause**
+7. Flere hændelser pr. tidsplan (fx tænd 07, dæmp 08, sluk 23)
+8. Pause og ferie: pause i et antal dage eller i bestemte perioder
+
+**v0.5.0: dashboard og historik**
+9. Lovelace-kort, også for brugere, der ikke er admin
+10. Planlagt vs. faktisk kørt
+
+**Ude:** at trække eksisterende blokke for at flytte dem (det kan komme senere ovenpå træk-og-slip), kortredigering på kortet og eksport til Scheduler-component.
+
+## Design pr. funktion
+
+### Brand-ikon
+- Et firkantet ikon i Homey-blå med en tidslinje og en blok, og det skal kunne ses i 32 px. Der laves en lys og en mørk version samt et logo med ordet "Hometable".
+- Mappen `custom_components/hometable/brand/` med `icon.png` (256×256), `icon@2x.png` (512×512), `dark_icon.png`, `logo.png` og `logo@2x.png`, med gennemsigtig baggrund.
+- `ignore: brands` fjernes fra CI, så HACS-tjekket kører fuldt.
+
+### Duplikér
+- "Duplikér" i detaljearket for Hometable-tidsplaner åbner editoren med en kopi ("… (kopi)", nyt id). Der gemmes først, når man trykker Gem.
+
+### Advarsel om konflikter
+- Backend finder for hver automation, hvilke entiteter den styrer. For Hometable-tidsplaner bruges modellen. For andre automationer bruges `entity_id`/`target` i handlingerne og i `choose`/`if`-grene (best effort).
+- Konflikt betyder samme entitet og overlappende blokke på samme dag, eller to tidspunkter samme minut med forskellige handlinger.
+- Det vises som et advarselsikon på rækken, en forklaring i detaljearket ("Stue om aftenen styrer også Stuelampe kl. 18–23") og en ikke-blokerende advarsel i editoren før gem. Den nye ws-kommando `hometable/conflicts` bruges af editoren.
+
+### Træk og slip
+- Med mus: tryk og træk vandret på tidslinjen eller en række. Med finger: hold nede i ca. 350 ms og træk, så almindelig scroll stadig virker.
+- En skyggeblok med tidspunkter følger med og snapper til 5 minutter. Når man slipper, åbner editoren med start og slut.
+- Trækker man på rækken for en Hometable-tidsplan, er de samme enheder udfyldt. Ellers vælger man enheder i editoren.
+- I ugevisningen på desktop trækker man lodret i en dagkolonne. Escape annullerer.
+
+### Scheduler-component
+- Læses fra `switch.schedule_*`-entiteterne (ugedage, tidsrum, handlinger). Formatet tjekkes mod komponentens kildekode under bygning. Der skrives aldrig i dens lager.
+- Tidsplanerne vises på tidslinjen som deres egen kilde (ikon og "Scheduler" som undertitel) og indgår i konflikttjekket.
+- "Konvertér til Hometable" i detaljearket åbner editoren med en udfyldt tidsplan. Når man gemmer, oprettes Hometable-automationen, og man bliver spurgt, om den gamle skal slås fra (ikke slettes).
+- Det, der ikke kan oversættes (fx flere tidsrum med forskellige handlinger eller `repeat_type: single`), forklares og springes over i stedet for at blive gættet.
+
+### Flere hændelser pr. tidsplan
+- Modellen får `steps: [{at: punkt, actions: {entity_id: handling}}]` mellem start og slut. Uden steps er modellen og den gemte automation præcis som i dag, så eksisterende tidsplaner roundtripper uændret.
+- Automationen får en trigger og en `choose`-gren pr. trin (`hometable_step_1` …). Trin efter midnat får ugedagene forskudt som slut.
+- Trin skal ligge i rækkefølge mellem start og slut. Ved soltider tjekkes rækkefølgen for hver dag i året, og der afvises med en forklaring, ligesom i dag.
+- I editoren har hver enhed en linje pr. hændelse ("07:00 Tænd · 08:00 Dæmp 30 % · 23:00 Standard: sluk"). "Tilføj trin" indsætter en tid med "Gør intet" som standard. Tidslinjen viser blokken med trinmarkører.
+
+### Pause og ferie
+- Hometable gemmer pauser i sit eget lager (`.storage/hometable`): `{id, automation_ids | "all", start, end, reason}`.
+- Ved start slår Hometable de berørte automationer fra og husker hvilke. Ved slut slås kun dem, Hometable selv slog fra, til igen. Det gælder også efter en genstart (afstemning ved opstart).
+- Hvis en tidsplan kører, når pausen starter, tilbydes "sæt til standard nu" (genbruger `apply_end`).
+- UI: "Sæt på pause" i detaljearket (antal dage eller fra–til) og en "Ferie"-dialog for flere eller alle tidsplaner i bestemte perioder. Pausede dage vises skraveret på tidslinjen.
+- En `switch.hometable_ferie` kan bruges fra dashboards og automationer.
+
+### Lovelace-kort
+- `hometable-card` følger med integrationen og indlæses automatisk for alle brugere (`frontend.add_extra_js_url`). Der er ingen ekstra HACS-installation.
+- Den nye ws-kommando `hometable/card` kræver kun login, ikke admin. Den returnerer navn, ikon, kategori, tider og "næste" for i dag og i morgen. Handlinger, betingelser og konfiguration returneres ikke.
+- Kortet viser en dagslinje med nu-markør og "om lidt": de næste 3–5 hændelser med nedtælling. Det kan filtreres på områder eller tidsplaner og har en kortredigeringsdialog. Det følger temaet og findes på dansk og engelsk.
+- Valgt af Fred: som standard ser ikke-admins kun navn og tidspunkter. En admin kan slå "vis også hvad der sker" til under Indstillinger i panelet (gemt i integrationens options). Backend følger indstillingen, så handlinger aldrig sendes til ikke-admins, når den er slået fra.
+
+### Planlagt vs. faktisk
+- "Faktisk" er hvornår automationen kørte, hentet fra recorderen (`last_triggered`-historik, 10 dage som standard). "Hvorfor" kommer fra HA's traces, som standard de seneste 5 pr. automation: om en betingelse stoppede den, eller om den fejlede.
+- Tidslinjen for tidligere tidspunkter viser kørt (✓), ikke kørt (○) og stoppet af betingelse (–). Detaljearket viser en liste med link til tracen i HA.
+- Hometable-tidsplaner gemmer flere traces (`trace: stored_traces: 20`). Det er en del af den genererede config og indgår i roundtrip.
+
+## Datamodel (ændringer)
+- `model.steps` (v0.4). Tomt eller fraværende betyder samme format som i dag.
+- `.storage/hometable` (v0.4): `{"pauses": [...], "paused_by_us": [...]}`, versioneret med `Store`.
+- Overview-item får `targets` (entiteter den styrer), `conflicts`, `source` ("automation" | "schedule" | "scheduler"), `paused` og senere `runs`.
+
+## Routes / websocket
+- Nye kommandoer:
+  - `hometable/conflicts` (admin)
+  - `hometable/scheduler/convert` (admin; bygger en model fra en Scheduler-tidsplan)
+  - `hometable/pause/list|set|delete` (admin)
+  - `hometable/card` (alle brugere, begrænset svar)
+  - `hometable/runs` (admin)
+- Statiske filer: `hometable-card.js` indlæses for alle via extra JS URL.
+
+## Eksterne services
+- Ingen nye. Ansøgningen til HACS default er en PR til `hacs/default` fra Freds konto (fork → gren → linje i `integration`, alfabetisk → udfyldt skabelon). HACS skriver selv, at gennemgangen tager måneder.
+
+## Risici og åbne spørgsmål
+- **Flere trin** er den største ændring af modellen. Roundtrip-testene udvides, før UI'et bygges.
+- **Pause** slår rigtige automationer fra. Afstemningen ved opstart og "kun dem vi selv slog fra" skal testes grundigt, også genstart midt i en pause.
+- **Scheduler-component** har intet officielt API til andre integrationer. Formatet kan ændre sig, så der læses forsigtigt, og fejl springes over.
+- **Kortet for ikke-admins** viser navne og tidspunkter for automationer, som de alligevel kan se som entiteter, men ikke deres indhold.
+- **Træk på touch** må ikke ødelægge scroll. Derfor bruges hold nede, og det testes på mobil.
+- **HACS default** kan afvises eller tage lang tid. Det er uden for vores kontrol.
+
+## Opgaveliste
+
+v0.3.0
+1. [x] Brand-ikon: design, PNG'er, brand-mappe, fjern `ignore: brands`
+2. [x] Duplikér
+3. [x] Entiteter pr. automation + konfliktberegning (backend, tests)
+4. [x] Konflikt-UI: række, detalje, editor
+5. [x] Træk og slip i dagvisning (mus + touch) og ugevisning (desktop)
+6. [x] Scheduler-component: læsning, tidslinje, konvertering (tests med eksempeldata)
+7. [x] E2E i rigtig HA, skærmbilleder, README, release 0.3.0
+8. [ ] HACS default: tjek kravene, PR fra Freds konto
+
+v0.4.0
+9. [ ] Model + roundtrip med `steps` (tests først)
+10. [ ] Editor og tidslinje for trin
+11. [ ] Pause-lager, planlægning, afstemning ved opstart, ferie-switch (tests)
+12. [ ] Pause-UI og skravering
+13. [ ] E2E, release 0.4.0
+
+v0.5.0
+14. [ ] `hometable/card` + kortet + kortredigering
+15. [ ] Kørsler fra recorder + traces, visning
+16. [ ] E2E, review-runde med subagenter, release 0.5.0
+
+## v0.3.0: bygget (15. dec. 2026)
+
+- Brand-ikonet er et hus med en tidslinje i Homey-blå (kilder i `docs/brand`). HACS-tjekket kører nu uden `ignore`.
+- Konflikter: kun enheder fra domæner, der har en tilstand (lys, kontakter, klima osv.), og kun aktive automationer. Overlap tælles pr. dag over det viste vindue, og editoren tjekker den kommende uge.
+- Træk og slip: snapper til 5 min, mindst 15 min. Touch starter efter et langt tryk på 350 ms. Testet med mus og touch (CDP) i en rigtig HA.
+- Scheduler-component: læst fra `hass.data["scheduler"]["schedules"][*].schedule` (formatet tjekket mod kildekoden i v3.3.9). Det er testet i en rigtig HA med komponenten installeret. Konvertering dækker ét tidspunkt, ét tidsrum og en dag delt i to. Resten forklares, og tre eller flere tidsrum venter på "flere trin" i v0.4.

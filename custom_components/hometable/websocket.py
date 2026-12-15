@@ -14,10 +14,12 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
 from .const import MAX_DAYS, MAX_YEARS_AWAY
+from .scheduler_import import convert, find_schedule
 from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
     build_overview,
+    conflicts_for_model,
     fingerprint,
     is_active_now,
     sun_minutes_year,
@@ -40,6 +42,8 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_build)
     websocket_api.async_register_command(hass, ws_apply_end)
     websocket_api.async_register_command(hass, ws_check)
+    websocket_api.async_register_command(hass, ws_conflicts)
+    websocket_api.async_register_command(hass, ws_scheduler_convert)
 
 
 def _near_today(value: Any) -> date:
@@ -106,9 +110,65 @@ def ws_check(
         connection.send_error(msg["id"], "changed_elsewhere", CHANGED_ELSEWHERE)
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hometable/scheduler/convert", vol.Required("entity_id"): str}
+)
+@websocket_api.require_admin
+@callback
+def ws_scheduler_convert(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """A Hometable model for one of Scheduler-component's schedules, plus what was lost."""
+    schedule = find_schedule(hass, msg["entity_id"])
+    if schedule is None:
+        connection.send_error(msg["id"], "not_found", "No Scheduler schedule with this entity id.")
+        return
+    result = convert(schedule)
+    if result["model"] is not None:
+        try:
+            result["model"] = validate_model(result["model"])
+        except vol.Invalid as err:
+            first = err.errors[0] if isinstance(err, vol.MultipleInvalid) else err
+            result = {"model": None, "problems": [*result["problems"], {"code": "invalid", "value": _humanize(first)}]}
+    connection.send_result(msg["id"], result)
+
+
 def _humanize(err: vol.Invalid) -> str:
     path = " → ".join(str(p) for p in err.path)
     return f"{path}: {err.msg}" if path else str(err.msg)
+
+
+def _validated(connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> dict[str, Any] | None:
+    """The validated editor model, or None after sending the error."""
+    raw = dict(msg["model"])
+    raw.pop("overnight", None)
+    try:
+        return validate_model(raw)
+    except vol.MultipleInvalid as err:
+        connection.send_error(msg["id"], "invalid_model", _humanize(err.errors[0]))
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "invalid_model", _humanize(err))
+    return None
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hometable/conflicts",
+        vol.Required("model"): dict,
+        # Items to leave out, e.g. the Scheduler schedule a conversion replaces.
+        vol.Optional("exclude", default=list): vol.All([str], vol.Length(max=20)),
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_conflicts(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Which other schedules set the same devices at the same time as this one."""
+    model = _validated(connection, msg)
+    if model is not None:
+        conflicts = conflicts_for_model(hass, model, set(msg["exclude"]))
+        connection.send_result(msg["id"], {"conflicts": conflicts})
 
 
 @websocket_api.websocket_command(
@@ -125,15 +185,8 @@ def ws_build(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Validate an editor model and return the automation config to save."""
-    raw = dict(msg["model"])
-    raw.pop("overnight", None)
-    try:
-        model = validate_model(raw)
-    except vol.MultipleInvalid as err:
-        connection.send_error(msg["id"], "invalid_model", _humanize(err.errors[0]))
-        return
-    except vol.Invalid as err:
-        connection.send_error(msg["id"], "invalid_model", _humanize(err))
+    model = _validated(connection, msg)
+    if model is None:
         return
 
     automation_id = model.get("id")

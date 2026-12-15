@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="custom_components/hometable/brand/dark_logo@2x.png">
+  <img alt="Hometable" src="custom_components/hometable/brand/logo@2x.png" height="72">
+</picture>
+
 # Hometable for Home Assistant
 
 **Your home's timetable.** Hometable adds a sidebar panel that shows every timed automation and schedule helper on one 24-hour timeline and in a week view, so you can see at a glance what your home does and when. Its colors and layout are inspired by Homey's *Schedules*. You can also create and edit schedules right in the panel.
@@ -6,6 +11,8 @@
 
 ![Day view](docs/day.png)
 
+![Drag on the timeline to create a schedule](docs/drag.png)
+
 ## What it does
 
 - **Day view.** Shows one row per automation or schedule helper, grouped by area. Each row has a round icon in the device type's color: lights are amber, climate orange, covers green, plugs magenta and moods purple. The row's thin grey track shows the events in color, and a grey marker shows the current time. Sunrise and sunset come from your location.
@@ -13,6 +20,10 @@
 - **Understands** fixed times, sunrise and sunset with offsets, times from `input_datetime` and timestamp sensors, `time_pattern`, weekdays (on the trigger or as a condition), time windows and schedule helpers (`schedule.*`).
 - **Plain-language details.** Each automation's detail view shows what the devices do during the schedule, the default state they return to, the conditions, the last run and an on/off switch. It also links to Home Assistant's own editor.
 - **Reacts to events.** Automations without a fixed time are listed separately.
+- **Drag to create.** Press and drag on the timeline to draw a block; the editor opens with the times filled in. On a phone, hold your finger down for a moment first. Dragging on a schedule's row also fills in its devices.
+- **Conflict warnings.** When two schedules set the same device at the same time, both rows get a warning, the details say which and when, and the editor warns before you save.
+- **Duplicate** a schedule from its detail view.
+- **Scheduler-component.** Schedules from [nielsfaber's Scheduler](https://github.com/nielsfaber/scheduler-component) are shown on the timeline, and you can convert them to Hometable schedules (a single time, a single slot, or a day split in two). Hometable explains what it can't carry over, and offers to turn the old schedule off.
 - **Homey-style schedule editor.** You pick days, a start and an optional end (clock time or sun ± minutes), and one or more devices. Each device gets one action for during the schedule and one for the default state: brightness, color, cover position, temperature, scenes or scripts. Conditions such as "only if someone is home" are optional. They decide whether the schedule starts, and you can choose to check them at the end too. You can also tap the timeline to start a schedule at that time.
 - **Danish and English**, following Home Assistant's language. Light and dark theme. Works on phones.
 
@@ -60,6 +71,10 @@ Hometable is not affiliated with Homey or Athom.
 
 - **Dagvisning:** én række pr. automation med et rundt ikon i enhedstypens farve og en tynd grå tidsbane. Hændelser står i farve, og en grå markør viser, hvad klokken er.
 - **Ugevisning:** hele ugen som en kalender. På mobil bliver den til en liste pr. dag.
+- **Træk for at oprette:** tryk og træk på tidslinjen, så åbner editoren med tiderne udfyldt. På mobil holder du fingeren nede et øjeblik først.
+- **Advarsel om konflikter:** styrer to tidsplaner samme enhed på samme tid, får begge en advarsel, og editoren advarer, før du gemmer.
+- **Duplikér** en tidsplan fra detaljevisningen.
+- **Scheduler-component:** tidsplaner fra nielsfabers Scheduler vises på tidslinjen og kan konverteres til Hometable. Det, der ikke kan overføres, bliver forklaret.
 - **Forstår** tid, sol med forskydning, `input_datetime`, `time_pattern`, ugedage, tidsvinduer og planlægger-hjælpere.
 - **Detaljer i klart sprog:** hvad enhederne gør under tidsplanen, den standardtilstand de vender tilbage til, betingelser, sidst kørt og til/fra-knap.
 - **Editor i Homey-stil:** vælg dage, start og slut (klokkeslæt eller sol ± minutter) og enheder. Hver enhed får en handling under tidsplanen og en til standardtilstanden. Betingelser afgør, om tidsplanen starter, og du kan vælge, at de også skal tjekkes ved slut.
