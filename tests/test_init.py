@@ -539,3 +539,56 @@ async def test_scheduler_component_schedules(hass: HomeAssistant, hass_ws_client
 
     await client.send_json({"id": 3, "type": "hometable/scheduler/convert", "entity_id": "switch.nope"})
     assert (await client.receive_json())["error"]["code"] == "not_found"
+
+
+async def test_steps_build_and_show_on_the_timeline(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    raw = {
+        "name": "Stue med trin",
+        "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        "start": {"type": "time", "time": "07:00"},
+        "end": {"type": "time", "time": "23:00"},
+        "targets": [{"entity_id": "light.stue", "start": {"type": "on"}, "end": {"type": "off"}}],
+        "steps": [{"at": {"type": "time", "time": "08:00"}, "actions": {"light.stue": {"type": "on", "brightness": 30}}}],
+    }
+    assert await async_setup_component(hass, "automation", {})
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/build", "model": raw})
+    result = (await client.receive_json())["result"]
+    assert [t["id"] for t in result["config"]["triggers"]] == ["hometable_start", "hometable_step_1", "hometable_end"]
+
+    # A sun step that is before the start in winter but not in summer is refused.
+    sunny = {
+        **raw,
+        "start": {"type": "time", "time": "16:00"},
+        "steps": [{"at": {"type": "sun", "event": "sunset", "offset": 0}, "actions": {"light.stue": {"type": "on", "brightness": 30}}}],
+    }
+    await client.send_json({"id": 2, "type": "hometable/build", "model": sunny})
+    assert (await client.receive_json())["error"]["code"] in ("steps_order", "invalid_model")
+
+
+async def test_step_markers_in_overview(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    model = validate_model(
+        {
+            "name": "Trin",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "start": {"type": "time", "time": "07:00"},
+            "end": {"type": "time", "time": "23:00"},
+            "targets": [{"entity_id": "light.stue", "start": {"type": "on"}, "end": {"type": "off"}}],
+            "steps": [{"at": {"type": "time", "time": "08:00"}, "actions": {"light.stue": {"type": "on", "brightness": 30}}}],
+        }
+    )
+    assert await async_setup_component(hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 1})
+    item = next(i for i in (await client.receive_json())["result"]["items"] if i["id"] == RUNNING_ID)
+    assert item["model"]["steps"][0]["at"] == {"type": "time", "time": "08:00"}
+    steps = [o for o in item["occurrences"] if o["kind"] == "step"]
+    assert [(o["start"], o["step"]) for o in steps] == [("08:00", 0)]

@@ -33,6 +33,7 @@ from .schedule_model import (
     from_automation,
     is_managed_id,
     model_rule,
+    step_rules,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -203,6 +204,12 @@ def _automation_item(
     area_id, area_name = _area(hass, entity.entity_id)
     attributes = state.attributes if state else {}
     last = attributes.get("last_triggered")
+    occurrences = expand_rules(rules, window, start, days, resolvers)
+    if model is not None:
+        # Steps are markers inside the block; "step" tells which one.
+        for index, rule in enumerate(step_rules(model)):
+            for occ in expand_rules([rule], None, start, days, resolvers):
+                occurrences.append({**occ, "kind": "step", "rule": 0, "step": index})
     return {
         "key": entity.entity_id,
         "kind": "automation",
@@ -219,7 +226,7 @@ def _automation_item(
         "last_triggered": last.isoformat() if isinstance(last, datetime) else last,
         "timed": bool(rules),
         "rules": [rule.as_dict() for rule in rules],
-        "occurrences": expand_rules(rules, window, start, days, resolvers),
+        "occurrences": occurrences,
         "conditions": conditions,
         "conditional": conditional,
         "actions": parsed.actions,

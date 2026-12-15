@@ -28,6 +28,8 @@ from .schedule_model import (
     end_service_calls,
     from_automation,
     new_id,
+    step_shifts_over_year,
+    steps_in_order,
     overnight_over_year,
     points_stay_within_day,
     to_automation,
@@ -142,6 +144,7 @@ def _validated(connection: websocket_api.ActiveConnection, msg: dict[str, Any]) 
     """The validated editor model, or None after sending the error."""
     raw = dict(msg["model"])
     raw.pop("overnight", None)
+    raw.pop("step_shifts", None)
     try:
         return validate_model(raw)
     except vol.MultipleInvalid as err:
@@ -225,7 +228,26 @@ def ws_build(
             "during the year. Use a fixed time for the start or the end.",
         )
         return
-    config = to_automation(model, automation_id, overnight=overnight)
+    shifts = None
+    if model["steps"]:
+        if not all(steps_in_order(model, resolver) for resolver in year):
+            connection.send_error(
+                msg["id"],
+                "steps_order",
+                "Because of the sun, a step is not always between the start and the end "
+                "during the year. Use fixed times.",
+            )
+            return
+        shifts = step_shifts_over_year(model, year)
+        if shifts is None:
+            connection.send_error(
+                msg["id"],
+                "ambiguous_overnight",
+                "Because of the sun, a step is sometimes before and sometimes after midnight "
+                "during the year. Use a fixed time for it.",
+            )
+            return
+    config = to_automation(model, automation_id, overnight=overnight, shifts=shifts)
     connection.send_result(
         msg["id"],
         {
