@@ -268,13 +268,38 @@ export const CATEGORIES = {
   cover: { color: "#75B300", icon: "mdi:blinds-horizontal", da: "Vinduesafdækning", en: "Window covering" },
   fan: { color: "#16AFA6", icon: "mdi:fan", da: "Ventilator", en: "Fan" },
   plug: { color: "#B8197E", icon: "mdi:power-plug", da: "Stikkontakt", en: "Wall plug" },
-  mood: { color: "#6C5CE7", icon: "mdi:creation", da: "Stemning", en: "Mood" },
-  media: { color: "#007FF7", icon: "mdi:speaker", da: "Medie", en: "Media" },
+  mood: { color: "#A855F7", icon: "mdi:creation", da: "Stemning", en: "Mood" },
+  media: { color: "#4F46E5", icon: "mdi:speaker", da: "Medie", en: "Media" },
   garden: { color: "#2AA733", icon: "mdi:robot-mower", da: "Have og robot", en: "Garden and robot" },
   security: { color: "#51AAFC", icon: "mdi:shield-home", da: "Sikkerhed", en: "Security" },
-  helper: { color: "#0045F7", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
-  advanced: { color: "#3C82F0", icon: "mdi:rocket-launch", da: "Avanceret", en: "Advanced" },
+  helper: { color: "#334155", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
+  advanced: { color: "#8A8F98", icon: "mdi:cog-outline", da: "Andet", en: "Other" },
 };
+
+function luminance(hex) {
+  const value = hex.replace("#", "");
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(value.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const DARK_INK = "#1C1C1C";
+
+/** White or near-black, whichever has the higher contrast on ``hex``. */
+export function onColor(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return "#fff";
+  const bg = luminance(hex);
+  const white = 1.05 / (bg + 0.05);
+  const dark = (bg + 0.05) / (luminance(DARK_INK) + 0.05);
+  return white >= dark ? "#fff" : DARK_INK;
+}
+
+/** Inline style for a .cat badge: its fill and a readable glyph color. */
+export function catStyle(hex) {
+  return `--c:${hex};--on:${onColor(hex)}`;
+}
 
 const DOMAIN_CATEGORY = {
   light: "light",

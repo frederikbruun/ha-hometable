@@ -10,6 +10,7 @@ import {
   minutesToHHMM,
   SUN_COLORS,
   WEEKDAY_KEYS,
+  catStyle,
 } from "./format.js";
 
 // Mirrors DOMAIN_ACTIONS in schedule_model.py.
@@ -371,7 +372,7 @@ class HometableEditor extends LitElement {
         }
       });
     const option = (value, label, icon, color) => html`<label class="rowline radio">
-      <span class="cat small" style="--c:${color}"><ha-icon icon=${icon}></ha-icon></span>
+      <span class="cat small" style=${catStyle(color)}><ha-icon icon=${icon}></ha-icon></span>
       <span class="grow">${label}</span>
       ${value === "clock" && mode === "clock"
         ? html`<input
@@ -452,7 +453,7 @@ class HometableEditor extends LitElement {
         : `${formatSun(point.event, point.offset, this.L)} (${minutesToHHMM(this._pointMinutes(point))})`;
     return html`<div class="card preview" style="--c:${cat.color}">
       <div class="phead">
-        <span class="cat" style="--c:${cat.color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+        <span class="cat" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
         <div class="ptext">
           <div class="pname">${m.name || t.namePlaceholder}</div>
           <div class="psub tnum">
@@ -477,7 +478,7 @@ class HometableEditor extends LitElement {
     const cat = categoryForDomain(domain);
     return html`<div class="card target">
       <div class="rowline thead">
-        <span class="cat" style="--c:${cat.color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+        <span class="cat" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
         <span class="grow tname">${entityName(this.hass, target.entity_id)}<span class="tid">${target.entity_id}</span></span>
         <button class="icon-btn" aria-label=${t.remove} @click=${() => this._edit((c) => c.targets.splice(index, 1))}>
           <ha-icon icon="mdi:close"></ha-icon>
@@ -655,7 +656,7 @@ class HometableEditor extends LitElement {
                     this._query = "";
                   }}
                 >
-                  <span class="cat small" style="--c:${cat.color}"><ha-icon icon=${cat.icon}></ha-icon></span>
+                  <span class="cat small" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
                   <span class="grow pname2">${entityName(this.hass, s.entity_id)}<span class="tid">${cat[this.L.lang]}</span></span>
                   <ha-icon class="muted" icon="mdi:chevron-right"></ha-icon>
                 </button>
@@ -673,7 +674,7 @@ class HometableEditor extends LitElement {
       <ha-icon icon="mdi:close"></ha-icon>
     </button>`;
     const set = (key, value) => this._edit((c) => (c.conditions[index][key] = value));
-    const icon = html`<span class="cat small" style="--c:${look.color}"><ha-icon icon=${look.icon}></ha-icon></span>`;
+    const icon = html`<span class="cat small" style=${catStyle(look.color)}><ha-icon icon=${look.icon}></ha-icon></span>`;
     if (cond.type === "someone_home" || cond.type === "nobody_home") {
       return html`<div class="rowline">
         ${icon}<span class="grow">${t.onlyIfPrefix} ${(cond.type === "someone_home" ? t.condSomeoneHome : t.condNobodyHome).toLowerCase()}</span>${remove}
@@ -867,7 +868,7 @@ class HometableEditor extends LitElement {
         border: none;
         background: none;
         padding: 2px 0;
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
         font-size: 14px;
         cursor: pointer;
       }
@@ -1034,14 +1035,14 @@ class HometableEditor extends LitElement {
         padding: 0 14px;
         border: none;
         cursor: pointer;
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
         font-size: 15px;
         font-weight: 500;
         text-align: left;
       }
       .cat.plus {
         --c: color-mix(in srgb, var(--tp-accent) 14%, transparent);
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .picker {
         overflow: hidden;
@@ -1089,12 +1090,12 @@ class HometableEditor extends LitElement {
         flex: 0 0 90px;
       }
       .addcond {
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
       }
       .addcond select {
         background: none;
         padding: 0;
-        color: var(--tp-accent);
+        color: var(--tp-accent-ink);
         font-weight: 500;
         cursor: pointer;
       }
