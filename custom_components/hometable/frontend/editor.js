@@ -324,7 +324,7 @@ class HometableEditor extends LitElement {
                   <button class="btn primary discard-keep" @click=${() => (this._confirmDiscard = false)}>${t.keepEditing}</button>`
               : this._stale
               ? html`<span class="confirm">${t.staleQuestion(this._stale.stale_entities.length)}</span>
-                  <button class="btn" ?disabled=${this._saving} @click=${() => this._commit(this._stale, false)}>${t.leaveAsIs}</button>
+                  <button class="btn" ?disabled=${this._saving} @click=${() => this._commit(this._stale, false)}>${t.leaveAsIs(this._stale.stale_entities.length)}</button>
                   <button class="btn primary" ?disabled=${this._saving} @click=${() => this._commit(this._stale, true)}>${t.resetNow}</button>`
               : this._renderFooter()}
           </footer>
