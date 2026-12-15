@@ -181,6 +181,7 @@ class TimeRule:
     end: TimePoint | None = None
     pattern: Pattern | None = None
     weekdays: frozenset[int] = ALL_DAYS
+    trigger_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """Serialize for the frontend."""
@@ -402,6 +403,77 @@ def _apply_conditions(parsed: ParsedAutomation, conditions: list[Any]) -> None:
         parsed.conditions.append(describe_condition(condition))
 
 
+def _is_condition_step(step: dict[str, Any]) -> bool:
+    return "condition" in step and "action" not in step and "service" not in step
+
+
+def _branch_trigger_ids(conditions: list[Any]) -> set[str] | None:
+    ids = {
+        str(value)
+        for condition in conditions
+        if isinstance(condition, dict) and condition.get("condition") == "trigger"
+        for value in as_list(condition.get("id"))
+    }
+    return ids or None
+
+
+def _branch_weekdays(conditions: list[Any]) -> tuple[frozenset[int], bool]:
+    """Weekdays a choose branch allows, and whether that is all it checks."""
+    days = ALL_DAYS
+    only_weekdays = True
+    for condition in conditions:
+        if isinstance(condition, dict) and condition.get("condition") == "trigger":
+            continue
+        if (
+            isinstance(condition, dict)
+            and condition.get("condition") == "time"
+            and set(condition) <= {"condition", "weekday", "alias"}
+            and (parsed := parse_weekdays(condition.get("weekday"))) is not None
+        ):
+            days = days & parsed
+            continue
+        if _enabled(condition):
+            only_weekdays = False
+    return days, only_weekdays
+
+
+def _apply_action_conditions(parsed: ParsedAutomation, actions: list[Any]) -> None:
+    """Conditions inside the actions also decide whether anything happens.
+
+    The common pattern of a `choose` with `condition: trigger` per branch is
+    mapped onto the rules of that trigger (weekdays). Anything else that can stop
+    the actions marks the automation as conditional, so the timeline never claims
+    certainty it doesn't have.
+    """
+    branch_days: dict[str, frozenset[int]] = {}
+    other = False
+    for step in actions:
+        if not isinstance(step, dict) or not _enabled(step):
+            continue
+        if _is_condition_step(step) or "if" in step:
+            other = True
+            continue
+        for option in as_list(step.get("choose")):
+            if not isinstance(option, dict):
+                continue
+            conditions = as_list(option.get("conditions", option.get("condition")))
+            ids = _branch_trigger_ids(conditions)
+            days, only_weekdays = _branch_weekdays(conditions)
+            if ids is None:
+                other = True
+                continue
+            for trigger_id in ids:
+                branch_days[trigger_id] = branch_days.get(trigger_id, frozenset()) | days
+            if not only_weekdays:
+                other = True
+    for rule in parsed.rules:
+        if rule.trigger_id is not None and rule.trigger_id in branch_days:
+            rule.weekdays = rule.weekdays & branch_days[rule.trigger_id]
+    if other:
+        parsed.conditional = True
+        parsed.conditions.append({"type": "in_actions"})
+
+
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
@@ -462,11 +534,15 @@ def parse_automation(raw: dict[str, Any] | None) -> ParsedAutomation:
             continue
         rules = _parse_trigger(trigger)
         if rules:
+            trigger_id = trigger.get("id")
+            for rule in rules:
+                rule.trigger_id = str(trigger_id) if trigger_id is not None else None
             parsed.rules.extend(rules)
         else:
             parsed.event_triggers.append(describe_event_trigger(trigger))
     _apply_conditions(parsed, norm["conditions"])
     for rule in parsed.rules:
         rule.weekdays = rule.weekdays & parsed.weekdays
+    _apply_action_conditions(parsed, norm["actions"])
     parsed.actions = summarize_actions(norm["actions"])
     return parsed
