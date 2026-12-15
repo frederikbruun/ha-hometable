@@ -22,6 +22,7 @@ import {
   SUN_COLORS,
   WEEKDAY_KEYS,
   catStyle,
+  formatConflict,
 } from "./format.js";
 import "./editor.js";
 
@@ -650,7 +651,8 @@ class HometablePanel extends LitElement {
     const cat = categoryOf(item);
     const color = this._color(item);
     const summary = occ.length ? this._summary(item, occ) : t.notToday;
-    const label = [item.name, !enabled ? t.disabled : null, item.conditional ? t.onlyIf : null, summary]
+    const clash = item.conflicts?.length && enabled;
+    const label = [item.name, !enabled ? t.disabled : null, item.conditional ? t.onlyIf : null, clash ? t.conflict : null, summary]
       .filter(Boolean)
       .join(", ");
     return html`
@@ -668,6 +670,7 @@ class HometablePanel extends LitElement {
             <div class="name">${item.name}</div>
             <div class="sub">
               ${!enabled ? html`<span class="badge">${t.disabled}</span>` : nothing}
+              ${clash ? html`<ha-icon class="clash" icon="mdi:alert" title=${t.conflict}></ha-icon>` : nothing}
               ${item.conditional ? html`<ha-icon class="cond" icon="mdi:filter-variant" title=${t.onlyIf}></ha-icon>` : nothing}
               <span class="tnum">${summary}</span>
             </div>
@@ -985,6 +988,22 @@ class HometablePanel extends LitElement {
                       <div class="etitle">${t.whenNoEvent}</div>
                       <div class="chips">${endTargets.map((target) => this._targetChip(target, "end"))}</div>
                     </div>
+                  </div>`
+              : nothing}
+            ${item.conflicts?.length
+              ? html`<h4 class="section-title">
+                    ${t.conflicts}<span class="hint">${t.conflictHint}</span>
+                  </h4>
+                  <div class="card rows">
+                    ${item.conflicts.map(
+                      (c) => html`<div class="rowline clickable" role="button" tabindex="0"
+                        @click=${() => (this._detailKey = c.key)}
+                        @keydown=${(ev) => ev.key === "Enter" && (this._detailKey = c.key)}>
+                        <span class="cat small" style=${catStyle("#E8A33D")}><ha-icon icon="mdi:alert"></ha-icon></span>
+                        <span class="grow">${formatConflict(c, this.hass, L)}</span>
+                        <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
+                      </div>`
+                    )}
                   </div>`
               : nothing}
             ${item.conditions.length
@@ -1397,6 +1416,20 @@ class HometablePanel extends LitElement {
       .item .sub .cond {
         --mdc-icon-size: 14px;
         flex: none;
+      }
+      .item .sub .clash {
+        --mdc-icon-size: 15px;
+        flex: none;
+        color: #b45309;
+      }
+      :host([dark]) .item .sub .clash {
+        color: #f5b14c;
+      }
+      .rowline.clickable {
+        cursor: pointer;
+      }
+      .rowline.clickable:hover {
+        background: color-mix(in srgb, var(--tp-text) 4%, transparent);
       }
       /* ---- week as a list (phone) ---- */
       .agenda {
