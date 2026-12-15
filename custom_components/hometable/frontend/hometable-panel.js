@@ -23,6 +23,7 @@ import {
   WEEKDAY_KEYS,
   catStyle,
   formatConflict,
+  formatModelPoint,
 } from "./format.js";
 import "./editor.js";
 
@@ -831,6 +832,9 @@ class HometablePanel extends LitElement {
   }
 
   _renderOcc(item, o) {
+    if (o.kind === "step") {
+      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>`;
+    }
     if (o.end_min !== null && o.end_min !== undefined) {
       const width = ((o.end_min - o.start_min) / DAY_MIN) * 100;
       const cls = ["bar", o.kind === "band" ? "band" : "", o.continued ? "cont-l" : "", o.continues ? "cont-r" : ""].join(" ");
@@ -886,7 +890,7 @@ class HometablePanel extends LitElement {
     const bands = [];
     for (const item of items) {
       for (const o of item.occurrences) {
-        if (o.date !== dateIso) continue;
+        if (o.date !== dateIso || o.kind === "step") continue;
         if (o.kind === "band") {
           bands.push({ item, o });
           continue;
@@ -998,7 +1002,7 @@ class HometablePanel extends LitElement {
     for (const item of items) {
       const patterns = new Map();
       for (const o of item.occurrences) {
-        if (o.date !== dateIso) continue;
+        if (o.date !== dateIso || o.kind === "step") continue;
         if (o.kind === "pattern" || o.kind === "band") {
           const row = patterns.get(o.rule);
           const end = o.end_min ?? o.start_min;
@@ -1285,8 +1289,16 @@ class HometablePanel extends LitElement {
       ${days ? html`<div class="esub">${days}</div>` : nothing}
       ${item.model
         ? html`<div class="chips">${item.model.targets
-            .filter((target) => target.start.type !== "none")
-            .map((target) => this._targetChip(target, "start"))}</div>`
+              .filter((target) => target.start.type !== "none")
+              .map((target) => this._targetChip(target, "start"))}</div>
+            ${(item.model.steps || []).map(
+              (step) => html`<div class="stepline">
+                <div class="esub tnum">${formatModelPoint(step.at, L)}</div>
+                <div class="chips">${Object.entries(step.actions).map(([entity_id, action]) =>
+                  this._targetChip({ entity_id, start: action }, "start")
+                )}</div>
+              </div>`
+            )}`
         : actions.length
         ? html`<div class="chips">${actions.map((a) => this._actionChip(a))}</div>`
         : nothing}
@@ -2069,6 +2081,24 @@ class HometablePanel extends LitElement {
         margin: 0;
         padding: 14px 16px;
         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+      }
+      .stepmark {
+        position: absolute;
+        top: 50%;
+        width: 4px;
+        height: 16px;
+        margin-left: -2px;
+        transform: translateY(-50%);
+        border-radius: 2px;
+        background: var(--tp-surface);
+        box-shadow: 0 0 0 1.5px var(--c);
+        z-index: 1;
+        pointer-events: none;
+      }
+      .stepline {
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px dashed var(--tp-line);
       }
       .note.offer .actions {
         display: flex;
