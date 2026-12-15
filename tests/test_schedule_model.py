@@ -444,3 +444,16 @@ def test_sun_steps_are_left_to_the_save_check():
         "steps": [{"at": {"type": "sun", "event": "sunrise", "offset": 0}, "actions": {"light.stue": {"type": "off"}}}],
     }
     assert validate_model(tropical)["steps"]
+
+
+def test_every_day_overnight_schedule_reads_back():
+    """Regression for the shift check: with all seven days there are no weekday conditions."""
+    model = validate_model(
+        {
+            **copy.deepcopy(NIGHT),
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "end": {"type": "time", "time": "06:00"},
+        }
+    )
+    back = from_automation(to_automation(model, AID))
+    assert back is not None and back["overnight"] is True

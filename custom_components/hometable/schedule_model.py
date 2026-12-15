@@ -771,11 +771,18 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
         )
         # With fixed times the day shifts follow from the times; a config that
         # shifts differently was edited by hand (saving would undo it).
+        # (On every day of the week there are no weekday conditions, so no shift to check.)
+        every_day = len(days) == len(WEEKDAYS)
         if end is not None and start["type"] == "time" and end["type"] == "time":
+            if every_day:
+                overnight = is_overnight(model)
             _expect(overnight == is_overnight(model))
-        for step, shifted in zip(model["steps"], shifts, strict=True):
+        for index, step in enumerate(model["steps"]):
             if start["type"] == "time" and step["at"]["type"] == "time":
-                _expect(shifted == step_shifts({**model, "steps": [step]})[0])
+                implied = step_shifts({**model, "steps": [step]})[0]
+                if every_day:
+                    shifts[index] = implied
+                _expect(shifts[index] == implied)
         # Strict check: regenerate and compare so hand edits are never lost.
         rebuilt = to_automation(model, config["id"], overnight=overnight, shifts=shifts)
         for key in ("triggers", "actions", "mode", "description"):
