@@ -1,7 +1,8 @@
 import { css } from "./lit.js";
 
-// Shared tokens. Light mode uses the Homey Schedules layout with muted colors: a
-// light grey page, white rounded cards, thin grey tracks and a dusty blue accent.
+// Shared tokens. Light mode uses the Homey Schedules layout: a light grey page,
+// white rounded cards, thin grey tracks and an indigo-blue accent, so the
+// category colors are what stands out.
 // Dark mode follows Home Assistant's theme variables.
 export const tokens = css`
   :host {
@@ -13,11 +14,11 @@ export const tokens = css`
     --tp-track: #e5e8eb;
     --tp-field: #f5f7f9;
     /* Fill behind white text (5.3:1), and accent used as text on the surface. */
-    --tp-accent: #506b9d;
-    --tp-accent-ink: #506b9d;
-    --tp-on: #689a72;
-    --tp-sunrise: #c38148;
-    --tp-sunset: #846cad;
+    --tp-accent: #4061db;
+    --tp-accent-ink: #4061db;
+    --tp-on: #33ac5a;
+    --tp-sunrise: #ef7f16;
+    --tp-sunset: #8952db;
     --tp-now: #93939a;
     --tp-error: #b42318;
     --tp-danger-fill: #c62828;
@@ -39,7 +40,7 @@ export const tokens = css`
     --tp-track: color-mix(in srgb, var(--tp-text) 14%, transparent);
     --tp-field: color-mix(in srgb, var(--tp-text) 7%, transparent);
     --tp-now: color-mix(in srgb, var(--tp-text) 55%, transparent);
-    --tp-accent-ink: #9cb8eb;
+    --tp-accent-ink: #90aefe;
     --tp-error: #ff8a80;
     --tp-night: rgba(0, 0, 0, 0.22);
     --tp-shadow: none;
@@ -129,8 +130,13 @@ export const tokens = css`
     height: 40px;
     border-radius: 50%;
     background: var(--c);
-    /* Set by catStyle(): white, or near-black on light yellows. */
+    /* Set by catStyle(): white, or a deep shade on light yellows. */
     color: var(--on, #fff);
+    /* A soft glow in the badge's own color lifts it off the white card. */
+    box-shadow: 0 3px 10px -3px color-mix(in srgb, var(--c) 75%, transparent);
+  }
+  :host([dark]) .cat {
+    box-shadow: none;
   }
   .cat ha-icon {
     --mdc-icon-size: 22px;

@@ -314,26 +314,27 @@ export function formatRelative(iso, L) {
   return date.toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-// One palette for the whole frontend: muted, dusty tones at the same lightness and
-// saturation (picked in OKLCH), so categories read as one calm family. Each fill
-// keeps 3:1 against a white icon, except the yellow, which gets a dark one.
+// One palette for the whole frontend. The hues are spread evenly round the
+// wheel and share one lightness and saturation band (picked in OKLCH), so the
+// colors are clear and lively without any one of them shouting. Each fill keeps
+// 3:1 against a white icon, except the yellow, which gets a dark one.
 export const COLORS = {
-  yellow: "#E3C067",
-  orange: "#C0806C",
-  rose: "#B87F94",
-  violet: "#9D87B8",
-  indigo: "#878EC0",
-  blue: "#7095BF",
-  cyan: "#629DAB",
-  teal: "#6A9F90",
-  green: "#7C9D74",
-  slate: "#76818F",
-  slateDark: "#ABB9CB",
+  yellow: "#F8CC2F",
+  orange: "#E76F32",
+  rose: "#DC5588",
+  violet: "#9A68DA",
+  indigo: "#6674DE",
+  blue: "#3892E4",
+  cyan: "#179EB7",
+  teal: "#00A685",
+  green: "#49A550",
+  slate: "#6E7B90",
+  slateDark: "#A9B8D2",
   gray: "#898D91",
   // Fill behind white text (5.3:1), also used for selection and links.
-  accent: "#506B9D",
-  sunrise: "#C38148",
-  sunset: "#846CAD",
+  accent: "#4061DB",
+  sunrise: "#EF7F16",
+  sunset: "#8952DB",
 };
 
 // Device categories with the colors and round icons used on the timeline.

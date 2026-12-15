@@ -2063,6 +2063,8 @@ class HometablePanel extends LitElement {
         margin-top: -5px;
         border-radius: 5px;
         background: var(--c);
+        /* Same soft glow as the badges, so blocks lift off the grey track. */
+        box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--c) 65%, transparent);
       }
       .bar.cont-l {
         border-top-left-radius: 0;
@@ -2073,6 +2075,7 @@ class HometablePanel extends LitElement {
         border-bottom-right-radius: 0;
       }
       .bar.band {
+        box-shadow: none;
         background: repeating-linear-gradient(
           90deg,
           color-mix(in srgb, var(--c) 60%, var(--tp-track)) 0 2px,
@@ -2087,8 +2090,17 @@ class HometablePanel extends LitElement {
         margin: -7px 0 0 -7px;
         border-radius: 50%;
         background: var(--c);
-        box-shadow: 0 0 0 3px var(--tp-surface);
+        box-shadow:
+          0 0 0 3px var(--tp-surface),
+          0 3px 8px -1px color-mix(in srgb, var(--c) 70%, transparent);
         z-index: 1;
+      }
+      :host([dark]) .bar,
+      :host([dark]) .bar.band {
+        box-shadow: none;
+      }
+      :host([dark]) .pt:not(.small) {
+        box-shadow: 0 0 0 3px var(--tp-surface);
       }
       .pt.small {
         width: 8px;
@@ -2203,7 +2215,7 @@ class HometablePanel extends LitElement {
         z-index: 1;
       }
       .wspan {
-        background: color-mix(in srgb, var(--c) 20%, var(--tp-surface));
+        background: color-mix(in srgb, var(--c) 24%, var(--tp-surface));
         border-left: 3px solid var(--c);
         border-radius: 4px;
         color: var(--tp-text);
@@ -2219,7 +2231,7 @@ class HometablePanel extends LitElement {
         border-bottom-right-radius: 0;
       }
       .wdot {
-        background: color-mix(in srgb, var(--c) 14%, var(--tp-surface));
+        background: color-mix(in srgb, var(--c) 18%, var(--tp-surface));
         border-left: 3px solid var(--c);
         border-radius: 4px;
         color: var(--tp-text);
@@ -2377,7 +2389,7 @@ class HometablePanel extends LitElement {
       }
       .runmark.miss {
         background: var(--tp-surface);
-        box-shadow: inset 0 0 0 2px #c0614f;
+        box-shadow: inset 0 0 0 2px #d9483b;
       }
       .runmark.static {
         position: static;
@@ -2412,11 +2424,11 @@ class HometablePanel extends LitElement {
         );
       }
       .badge.paused {
-        background: color-mix(in srgb, #6a9f90 16%, transparent);
-        color: #2c6053;
+        background: color-mix(in srgb, #00a685 16%, transparent);
+        color: #076450;
       }
       :host([dark]) .badge.paused {
-        color: #9bd1c2;
+        color: #81e0c3;
       }
       .sub2 {
         display: block;
@@ -2452,7 +2464,7 @@ class HometablePanel extends LitElement {
         text-align: left;
         color: inherit;
         cursor: pointer;
-        background: color-mix(in srgb, #6a9f90 12%, var(--tp-surface));
+        background: color-mix(in srgb, #00a685 12%, var(--tp-surface));
       }
       .note.offer .actions {
         display: flex;
@@ -2475,7 +2487,7 @@ class HometablePanel extends LitElement {
         margin: 16px 0 0;
         padding: 12px 14px;
         border-radius: 12px;
-        background: color-mix(in srgb, #e3c067 20%, var(--tp-surface));
+        background: color-mix(in srgb, #f8cc2f 20%, var(--tp-surface));
         font-size: 14px;
       }
 
