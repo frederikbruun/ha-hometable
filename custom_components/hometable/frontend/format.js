@@ -299,7 +299,8 @@ export const CATEGORIES = {
   media: { color: "#4F46E5", icon: "mdi:speaker", da: "Medie", en: "Media" },
   garden: { color: "#2AA733", icon: "mdi:robot-mower", da: "Have og robot", en: "Garden and robot" },
   security: { color: "#51AAFC", icon: "mdi:shield-home", da: "Sikkerhed", en: "Security" },
-  helper: { color: "#334155", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
+  // Slate reads well on white but disappears on a dark track, hence a lighter dark-mode shade.
+  helper: { color: "#334155", dark: "#94A3B8", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
   advanced: { color: "#8A8F98", icon: "mdi:cog-outline", da: "Andet", en: "Other" },
 };
 
