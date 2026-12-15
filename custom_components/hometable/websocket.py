@@ -18,6 +18,7 @@ from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
     build_overview,
+    conflicts_for_model,
     fingerprint,
     is_active_now,
     sun_minutes_year,
@@ -40,6 +41,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_build)
     websocket_api.async_register_command(hass, ws_apply_end)
     websocket_api.async_register_command(hass, ws_check)
+    websocket_api.async_register_command(hass, ws_conflicts)
 
 
 def _near_today(value: Any) -> date:
@@ -111,6 +113,33 @@ def _humanize(err: vol.Invalid) -> str:
     return f"{path}: {err.msg}" if path else str(err.msg)
 
 
+def _validated(connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> dict[str, Any] | None:
+    """The validated editor model, or None after sending the error."""
+    raw = dict(msg["model"])
+    raw.pop("overnight", None)
+    try:
+        return validate_model(raw)
+    except vol.MultipleInvalid as err:
+        connection.send_error(msg["id"], "invalid_model", _humanize(err.errors[0]))
+    except vol.Invalid as err:
+        connection.send_error(msg["id"], "invalid_model", _humanize(err))
+    return None
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hometable/conflicts", vol.Required("model"): dict}
+)
+@websocket_api.require_admin
+@callback
+def ws_conflicts(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Which other schedules set the same devices at the same time as this one."""
+    model = _validated(connection, msg)
+    if model is not None:
+        connection.send_result(msg["id"], {"conflicts": conflicts_for_model(hass, model)})
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "hometable/build",
@@ -125,15 +154,8 @@ def ws_build(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Validate an editor model and return the automation config to save."""
-    raw = dict(msg["model"])
-    raw.pop("overnight", None)
-    try:
-        model = validate_model(raw)
-    except vol.MultipleInvalid as err:
-        connection.send_error(msg["id"], "invalid_model", _humanize(err.errors[0]))
-        return
-    except vol.Invalid as err:
-        connection.send_error(msg["id"], "invalid_model", _humanize(err))
+    model = _validated(connection, msg)
+    if model is None:
         return
 
     automation_id = model.get("id")

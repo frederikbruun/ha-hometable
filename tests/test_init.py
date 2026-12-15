@@ -426,3 +426,55 @@ async def test_edit_url_is_escaped(hass: HomeAssistant, hass_ws_client) -> None:
     await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 1})
     item = next(i for i in (await client.receive_json())["result"]["items"] if i["name"] == "Mærkeligt id")
     assert item["edit_url"] == "/config/automation/edit/..%2F..%2Fx%3Fy%23z"
+
+
+async def test_conflicts_in_overview_and_for_a_draft(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    every_day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    evening = validate_model(
+        {
+            "name": "Stue om aftenen",
+            "days": every_day,
+            "start": {"type": "time", "time": "18:00"},
+            "end": {"type": "time", "time": "23:00"},
+            "targets": [{"entity_id": "light.stue", "start": {"type": "on"}, "end": {"type": "off"}}],
+        }
+    )
+    goodnight = {
+        "id": "2001",
+        "alias": "Godnat",
+        "triggers": [{"trigger": "time", "at": "22:00:00"}],
+        "actions": [{"action": "light.turn_off", "target": {"entity_id": ["light.stue", "light.gang"]}}],
+    }
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(evening, RUNNING_ID), goodnight]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hometable/overview", "days": 3})
+    items = {i["id"]: i for i in (await client.receive_json())["result"]["items"]}
+    assert items["2001"]["targets"] == ["light.stue", "light.gang"]
+    conflict = items[RUNNING_ID]["conflicts"][0]
+    assert conflict["name"] == "Godnat"
+    assert conflict["entity_ids"] == ["light.stue"]
+    assert conflict["start_min"] == 22 * 60
+    assert conflict["dates"] == 3
+
+    # A draft that only touches the hallway after midnight clashes with nothing;
+    # editing the evening schedule itself excludes the saved version of it.
+    draft = {**copy.deepcopy(evening), "id": RUNNING_ID, "name": "Ny"}
+    await client.send_json({"id": 2, "type": "hometable/conflicts", "model": draft})
+    found = (await client.receive_json())["result"]["conflicts"]
+    assert [c["name"] for c in found] == ["Godnat"]
+    hallway = {
+        **copy.deepcopy(evening),
+        "start": {"type": "time", "time": "01:00"},
+        "end": {"type": "time", "time": "02:00"},
+        "targets": [{"entity_id": "light.gang", "start": {"type": "on"}, "end": {"type": "off"}}],
+    }
+    await client.send_json({"id": 3, "type": "hometable/conflicts", "model": hallway})
+    assert (await client.receive_json())["result"]["conflicts"] == []
