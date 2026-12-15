@@ -11,6 +11,7 @@ import {
   SUN_COLORS,
   WEEKDAY_KEYS,
   catStyle,
+  formatConflict,
 } from "./format.js";
 
 // Mirrors DOMAIN_ACTIONS in schedule_model.py.
@@ -98,6 +99,7 @@ class HometableEditor extends LitElement {
     _stale: { state: true },
     _resetOnDelete: { state: true },
     _confirmDiscard: { state: true },
+    _conflicts: { state: true },
   };
 
   willUpdate(changed) {
@@ -120,6 +122,8 @@ class HometableEditor extends LitElement {
       this._stale = null;
       this._resetOnDelete = true;
       this._confirmDiscard = false;
+      this._conflicts = null;
+      this._conflictsSeen = false;
     }
   }
 
@@ -144,6 +148,9 @@ class HometableEditor extends LitElement {
     fn(copy);
     this._m = copy;
     this._error = undefined;
+    // A changed schedule may clash differently, so check again on the next save.
+    this._conflicts = null;
+    this._conflictsSeen = false;
   }
 
   _close() {
@@ -318,7 +325,19 @@ class HometableEditor extends LitElement {
             ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
           </div>
           <footer class="sheet-foot">
-            ${this._confirmDiscard
+            ${this._conflicts?.length && !this._confirmDiscard
+              ? html`<div class="confirm conflicts" role="alert">
+                    <span>${t.conflictWarn(this._conflicts.length)}</span>
+                    <ul>
+                      ${this._conflicts.slice(0, 3).map((c) => html`<li>${formatConflict(c, this.hass, this.L)}</li>`)}
+                    </ul>
+                  </div>
+                  <button class="btn" @click=${() => {
+                    this._conflicts = null;
+                    this._conflictsSeen = false;
+                  }}>${t.goBack}</button>
+                  <button class="btn primary" ?disabled=${this._saving} @click=${this._save}>${t.saveAnyway}</button>`
+              : this._confirmDiscard
               ? html`<span class="confirm" role="alert">${t.discardQuestion}</span>
                   <button class="btn danger" @click=${() => this._close()}>${t.discard}</button>
                   <button class="btn primary discard-keep" @click=${() => (this._confirmDiscard = false)}>${t.keepEditing}</button>`
@@ -764,6 +783,16 @@ class HometableEditor extends LitElement {
     this._saving = true;
     this._error = undefined;
     try {
+      if (!this._conflictsSeen) {
+        const { conflicts } = await this.hass.callWS({ type: "hometable/conflicts", model: payload });
+        this._conflictsSeen = true;
+        if (conflicts.length) {
+          // A warning, not a block: two schedules on one device can be intended.
+          this._conflicts = conflicts;
+          return;
+        }
+      }
+      this._conflicts = null;
       const result = await this.hass.callWS({
         type: "hometable/build",
         model: payload,
@@ -1119,6 +1148,12 @@ class HometableEditor extends LitElement {
       .endcond .sub {
         display: block;
         margin-top: 2px;
+        color: var(--tp-muted);
+        font-size: 13px;
+      }
+      .confirm.conflicts ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
         color: var(--tp-muted);
         font-size: 13px;
       }

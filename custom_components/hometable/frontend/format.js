@@ -218,6 +218,26 @@ export function formatEventTrigger(trigger, hass, L) {
   }
 }
 
+function joinNames(names, L) {
+  if (names.length < 2) return names.join("");
+  const and = L.lang === "da" ? " og " : " and ";
+  return `${names.slice(0, -1).join(", ")}${and}${names[names.length - 1]}`;
+}
+
+/** "Stuelampe styres også af "Godnat" kl. 22:00 (3 dage)" */
+export function formatConflict(conflict, hass, L) {
+  const da = L.lang === "da";
+  const devices = joinNames(conflict.entity_ids.map((e) => entityName(hass, e)), L);
+  const point = conflict.end_min - conflict.start_min <= 1;
+  const when = point
+    ? `${da ? "kl." : "at"} ${minutesToHHMM(conflict.start_min)}`
+    : `${minutesToHHMM(conflict.start_min)}–${minutesToHHMM(conflict.end_min)}`;
+  const day = new Date(`${conflict.date}T12:00:00`).toLocaleDateString(da ? "da-DK" : "en-GB", { weekday: "long" });
+  const span = conflict.dates > 1 ? (da ? `${conflict.dates} dage` : `${conflict.dates} days`) : day;
+  const verb = da ? "styres også af" : conflict.entity_ids.length === 1 ? "is also set by" : "are also set by";
+  return `${devices} ${verb} "${conflict.name}" ${when} (${span})`;
+}
+
 export function minutesToHHMM(min) {
   const m = Math.max(0, Math.min(1440, Math.round(min)));
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
