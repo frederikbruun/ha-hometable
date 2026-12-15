@@ -215,8 +215,8 @@ def test_overnight_over_year():
             "targets": [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}}],
         }
     )
-    june = lambda point: 21 * 60 + 57  # noqa: E731
-    december = lambda point: 15 * 60 + 50  # noqa: E731
+    june = lambda point: 21 * 60 + 57
+    december = lambda point: 15 * 60 + 50
     assert overnight_over_year(model, [june, december]) is None
     assert overnight_over_year(model, [december, december]) is False
     assert overnight_over_year(model, [june]) is True
@@ -278,8 +278,8 @@ def test_sun_offset_must_stay_within_the_day():
             "targets": [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}}],
         }
     )
-    june = lambda point: 21 * 60 + 57  # noqa: E731
-    december = lambda point: 15 * 60 + 50  # noqa: E731
+    june = lambda point: 21 * 60 + 57
+    december = lambda point: 15 * 60 + 50
     assert points_stay_within_day(model, [december])
     assert not points_stay_within_day(model, [december, june])
 
@@ -398,11 +398,11 @@ def test_overnight_step_moves_to_the_next_day():
     "change",
     [
         {"end": None},
-        {"steps": [{"at": {"type": "time", "time": "23:30"}, "actions": {"light.stue": {"type": "off"}}}]},
+        {"start": {"type": "time", "time": "17:00"}, "steps": [{"at": {"type": "time", "time": "23:30"}, "actions": {"light.stue": {"type": "off"}}}]},
         {"steps": [{"at": {"type": "sun", "event": "sunset", "offset": -10}, "actions": {"light.stue": {"type": "off"}}}]},
         {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {"light.other": {"type": "off"}}}]},
         {"steps": [{"at": {"type": "time", "time": "20:00"}, "actions": {}}]},
-        {"steps": [
+        {"start": {"type": "time", "time": "17:00"}, "steps": [
             {"at": {"type": "time", "time": "21:00"}, "actions": {"light.stue": {"type": "off"}}},
             {"at": {"type": "time", "time": "20:00"}, "actions": {"light.stue": {"type": "on"}}},
         ]},
@@ -420,3 +420,40 @@ def test_hand_edited_step_is_not_managed():
     config = to_automation(model, AID)
     config["actions"][0]["choose"][1]["sequence"][0]["data"]["transition"] = 5
     assert from_automation(config) is None
+
+
+def test_end_weekdays_edited_by_hand_is_not_managed():
+    """Regression: an end moved to other weekdays was read back as an overnight schedule."""
+    day = {
+        **copy.deepcopy(EVENING),
+        "days": ["mon", "wed"],
+        "start": {"type": "time", "time": "08:00"},
+        "end": {"type": "time", "time": "18:00"},
+    }
+    config = to_automation(validate_model(day), AID)
+    config["actions"][0]["choose"][1]["conditions"][1]["weekday"] = ["tue", "thu"]
+    assert from_automation(config) is None
+
+
+def test_sun_steps_are_left_to_the_save_check():
+    """Regression: steps were ordered with 06:00/18:00 sun times, refusing valid ones."""
+    tropical = {
+        **copy.deepcopy(DIMMED),
+        "start": {"type": "time", "time": "06:30"},
+        "end": {"type": "time", "time": "09:00"},
+        "steps": [{"at": {"type": "sun", "event": "sunrise", "offset": 0}, "actions": {"light.stue": {"type": "off"}}}],
+    }
+    assert validate_model(tropical)["steps"]
+
+
+def test_every_day_overnight_schedule_reads_back():
+    """Regression for the shift check: with all seven days there are no weekday conditions."""
+    model = validate_model(
+        {
+            **copy.deepcopy(NIGHT),
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "end": {"type": "time", "time": "06:00"},
+        }
+    )
+    back = from_automation(to_automation(model, AID))
+    assert back is not None and back["overnight"] is True

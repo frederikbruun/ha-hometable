@@ -8,18 +8,18 @@ recognise is skipped (on the timeline) or reported (when converting).
 
 from __future__ import annotations
 
-from datetime import date, timedelta
 import logging
 import re
+from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .conflicts import device_entities
+from .const import MAX_STEPS
 from .occurrences import Resolvers, expand_rules
 from .parser import ALL_DAYS, TimePoint, TimeRule, describe_condition
-from .const import MAX_STEPS
 from .schedule_model import DOMAIN_ACTIONS, FALLBACK_SUN_MINUTES
 
 _LOGGER = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ def scheduler_items(
     for schedule in read_schedules(hass):
         try:
             item = _item(hass, schedule, start, days, resolvers)
-        except Exception:  # noqa: BLE001 - another integration's data; never break the panel
+        except Exception:
             _LOGGER.debug("Skipping Scheduler schedule %s", schedule.get("entity_id"), exc_info=True)
             continue
         if item["timed"]:  # nothing we can place on a timeline is left out
@@ -223,10 +223,24 @@ def _point(text: Any, problems: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 def _action(action: dict[str, Any], problems: list[dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
     """One of Scheduler's service calls as (entity_id, Hometable action)."""
+    try:
+        return _convert_action(action, problems)
+    except (TypeError, ValueError):  # e.g. a template where a number was expected
+        problems.append({"code": "action", "value": str(action.get("service")), "entity_id": action.get("entity_id")})
+        return None
+
+
+def _convert_action(action: dict[str, Any], problems: list[dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
     service = action.get("service")
     entity_id = action.get("entity_id")
     data = dict(action.get("service_data") or {})
-    if isinstance(service, str) and service.startswith("script.") and service != "script.turn_on":
+    # A script can be run as its own service, 'script.wake'; the services of the
+    # script domain itself (turn_off, toggle, reload ...) are not scripts.
+    if (
+        isinstance(service, str)
+        and service.startswith("script.")
+        and service.split(".", 1)[1] not in ("turn_on", "turn_off", "toggle", "reload")
+    ):
         entity_id, service = service, "script.turn_on"
     if not isinstance(service, str) or "." not in service or not isinstance(entity_id, str):
         problems.append({"code": "action", "value": str(service)})
@@ -243,9 +257,13 @@ def _action(action: dict[str, Any], problems: list[dict[str, Any]]) -> tuple[str
         result = {"type": "on"}
         if entity_domain == "light":
             if "brightness_pct" in data:
-                result["brightness"] = max(1, min(100, int(data.pop("brightness_pct"))))
+                result["brightness"] = min(100, int(data.pop("brightness_pct")))
             elif "brightness" in data:
-                result["brightness"] = max(1, min(100, round(int(data.pop("brightness")) / 2.55)))
+                result["brightness"] = min(100, round(int(data.pop("brightness")) / 2.55))
+            if result.get("brightness") == 0:
+                result = {"type": "off"}  # brightness 0 turns a light off
+            elif "brightness" in result:
+                result["brightness"] = max(1, result["brightness"])
             if "rgb_color" in data:
                 result["rgb"] = [int(v) for v in data.pop("rgb_color")]
     elif verb == "turn_off" and domain == entity_domain and "off" in DOMAIN_ACTIONS[entity_domain]:
@@ -335,10 +353,11 @@ def convert(schedule: dict[str, Any]) -> dict[str, Any]:
             "targets": [{"entity_id": e, "start": a, "end": {"type": "none"}} for e, a in actions.items()],
         }
     elif (cycle := _day_cycle(slots)) is not None:
-        # A day split in slots: the longest becomes the default, the slot after it
-        # the start, and the ones in between steps.
-        longest = max(range(len(cycle)), key=lambda i: _slot_length(cycle[i]))
-        ordered = cycle[longest + 1 :] + cycle[: longest + 1]
+        # A day split in slots, in order of their start time: the first slot of
+        # the day is the start, the last one (which runs past midnight) the default,
+        # and those in between steps. Every slot then starts on the weekday it
+        # starts on in Scheduler.
+        ordered = sorted(cycle, key=_start_minutes)
         *during_slots, outside = ordered
         if any((slot.get("conditions") or []) != (outside.get("conditions") or []) for slot in during_slots):
             problems.append({"code": "different_conditions"})
@@ -399,6 +418,14 @@ def _day_cycle(slots: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
         if parse_point(current["stop"]) != parse_point(following["start"]):
             return None
     return ordered
+
+
+def _start_minutes(slot: dict[str, Any]) -> int:
+    """Rough start of a slot in minutes of the day (sun times at their usual hour)."""
+    point = parse_point(slot.get("start"))
+    if point.kind == "fixed":
+        return point.at.hour * 60 + point.at.minute
+    return FALLBACK_SUN_MINUTES[point.event] + int(point.offset.total_seconds() // 60)
 
 
 def _slot_length(slot: dict[str, Any]) -> int:

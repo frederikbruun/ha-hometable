@@ -150,3 +150,64 @@ async def test_resume_one_automation_during_a_vacation(hass: HomeAssistant, hass
     assert _state(hass, "automation.aften") == "on"
     assert manager.paused_until("automation.aften") is None
     assert manager.paused_until("automation.morgen") == "indefinite"
+
+
+async def test_removing_hometable_ends_its_pauses(hass: HomeAssistant, hass_storage) -> None:
+    """Regression: removing the integration during a vacation left automations off."""
+    manager = await _setup(hass)
+    await manager.async_set_vacation(True)
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "off"
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "on"
+    assert DOMAIN not in hass_storage
+
+
+async def test_overlapping_changes_do_not_strand_an_automation(hass: HomeAssistant) -> None:
+    """Regression: two reconciles at once could leave an automation off and forgotten."""
+    import asyncio
+
+    manager = await _setup(hass)
+
+    async def slow_reset(_entity_ids):
+        await asyncio.sleep(0.05)
+
+    manager._on_start = slow_reset
+    now = dt_util.utcnow()
+    pause = await manager.async_set(["automation.morgen"], now, now + timedelta(days=1))
+    await asyncio.gather(
+        manager.async_set(["automation.aften"], now, now + timedelta(days=1)),
+        manager.async_delete(pause["id"]),
+    )
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "on"
+    assert _state(hass, "automation.aften") == "off" and "automation.aften" in manager.paused_by_us
+
+
+async def test_switched_on_by_hand_after_being_off_stays_on(hass: HomeAssistant) -> None:
+    """Regression: an automation that was off when the pause began was switched off again."""
+    manager = await _setup(hass)
+    await hass.services.async_call("automation", "turn_off", {"entity_id": "automation.aften"}, blocking=True)
+    await manager.async_set_vacation(True)
+    await hass.services.async_call("automation", "turn_on", {"entity_id": "automation.aften"}, blocking=True)
+    await manager.async_reconcile()
+    assert _state(hass, "automation.aften") == "on"
+
+
+async def test_only_automations_and_a_limited_number_of_pauses(hass: HomeAssistant, hass_ws_client) -> None:
+    from custom_components.hometable import pause as pause_module
+
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/pause/set", "targets": ["light.stue"], "days": 1})
+    assert (await client.receive_json())["error"]["code"] == "invalid_format"
+    pause_module.MAX_PAUSES, old = 1, pause_module.MAX_PAUSES
+    try:
+        await client.send_json({"id": 2, "type": "hometable/pause/set", "targets": ["automation.morgen"], "days": 1})
+        assert (await client.receive_json())["success"]
+        await client.send_json({"id": 3, "type": "hometable/pause/set", "targets": ["automation.aften"], "days": 1})
+        assert (await client.receive_json())["error"]["code"] == "too_many"
+    finally:
+        pause_module.MAX_PAUSES = old
