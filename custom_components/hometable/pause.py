@@ -10,10 +10,10 @@ check runs at start-up, so a restart in the middle of a pause is harmless.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
 import logging
 import secrets
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
@@ -249,7 +249,7 @@ class PauseManager:
                 # Running schedules would otherwise keep their devices on through the pause.
                 try:
                     await self._on_start(resets)
-                except Exception:  # noqa: BLE001 - a failed reset must not stop the pause
+                except Exception:
                     _LOGGER.exception("Could not set devices to their default state")
             await self._call("turn_off", to_off)
         if to_on:
@@ -264,7 +264,7 @@ class PauseManager:
             await self.hass.services.async_call(
                 "automation", service, {"entity_id": entity_ids}, blocking=True
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             _LOGGER.exception("Could not %s %s", service, entity_ids)
 
     def _schedule_next(self, now: datetime) -> None:
