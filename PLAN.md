@@ -319,13 +319,13 @@ Den første bruger er Fred selv. Derefter kommer HACS-brugere, der i dag bruger 
 ## Opgaveliste
 
 v0.3.0
-1. [ ] Brand-ikon: design, PNG'er, brand-mappe, fjern `ignore: brands`
-2. [ ] Duplikér
-3. [ ] Entiteter pr. automation + konfliktberegning (backend, tests)
-4. [ ] Konflikt-UI: række, detalje, editor
-5. [ ] Træk og slip i dagvisning (mus + touch) og ugevisning (desktop)
-6. [ ] Scheduler-component: læsning, tidslinje, konvertering (tests med eksempeldata)
-7. [ ] E2E i rigtig HA, skærmbilleder, README, release 0.3.0
+1. [x] Brand-ikon: design, PNG'er, brand-mappe, fjern `ignore: brands`
+2. [x] Duplikér
+3. [x] Entiteter pr. automation + konfliktberegning (backend, tests)
+4. [x] Konflikt-UI: række, detalje, editor
+5. [x] Træk og slip i dagvisning (mus + touch) og ugevisning (desktop)
+6. [x] Scheduler-component: læsning, tidslinje, konvertering (tests med eksempeldata)
+7. [x] E2E i rigtig HA, skærmbilleder, README, release 0.3.0
 8. [ ] HACS default: tjek kravene, PR fra Freds konto
 
 v0.4.0
@@ -339,3 +339,10 @@ v0.5.0
 14. [ ] `hometable/card` + kortet + kortredigering
 15. [ ] Kørsler fra recorder + traces, visning
 16. [ ] E2E, review-runde med subagenter, release 0.5.0
+
+## v0.3.0: bygget (15. dec. 2026)
+
+- Brand-ikonet er et hus med en tidslinje i Homey-blå (kilder i `docs/brand`). HACS-tjekket kører nu uden `ignore`.
+- Konflikter: kun enheder fra domæner, der har en tilstand (lys, kontakter, klima osv.), og kun aktive automationer. Overlap tælles pr. dag over det viste vindue, og editoren tjekker den kommende uge.
+- Træk og slip: snapper til 5 min, mindst 15 min. Touch starter efter et langt tryk på 350 ms. Testet med mus og touch (CDP) i en rigtig HA.
+- Scheduler-component: læst fra `hass.data["scheduler"]["schedules"][*].schedule` (formatet tjekket mod kildekoden i v3.3.9). Det er testet i en rigtig HA med komponenten installeret. Konvertering dækker ét tidspunkt, ét tidsrum og en dag delt i to. Resten forklares, og tre eller flere tidsrum venter på "flere trin" i v0.4.
