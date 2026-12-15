@@ -1,6 +1,6 @@
 {
-  "domain": "tidsplan",
-  "name": "Tidsplan",
+  "domain": "hometable",
+  "name": "Hometable",
   "after_dependencies": [
     "schedule",
     "sun"
@@ -16,10 +16,10 @@
     "panel_custom",
     "websocket_api"
   ],
-  "documentation": "https://github.com/frederikbruun/ha-tidsplan",
+  "documentation": "https://github.com/frederikbruun/ha-hometable",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/frederikbruun/ha-tidsplan/issues",
+  "issue_tracker": "https://github.com/frederikbruun/ha-hometable/issues",
   "requirements": [],
   "single_config_entry": true,
   "version": "0.2.0"

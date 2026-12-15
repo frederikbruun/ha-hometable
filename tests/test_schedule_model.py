@@ -9,7 +9,7 @@ from homeassistant.components.automation.config import async_validate_config_ite
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from custom_components.tidsplan.schedule_model import (
+from custom_components.hometable.schedule_model import (
     from_automation,
     is_overnight,
     model_rule,
@@ -18,7 +18,7 @@ from custom_components.tidsplan.schedule_model import (
     validate_model,
 )
 
-AID = "tidsplan_0123456789ab"
+AID = "hometable_0123456789ab"
 
 EVENING = {
     "name": "Stue aften",
@@ -81,7 +81,7 @@ def test_overnight_end_uses_next_weekday():
 def test_all_days_has_no_weekday_condition():
     config = to_automation(validate_model(copy.deepcopy(SINGLE)), AID)
     assert config["actions"][0]["choose"][0]["conditions"] == [
-        {"condition": "trigger", "id": "tidsplan_start"}
+        {"condition": "trigger", "id": "hometable_start"}
     ]
     assert len(config["triggers"]) == 1
 

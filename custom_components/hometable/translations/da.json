@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hometable",
+        "description": "Tilføjer et Hometable-panel i sidemenuen: en dag- og ugetidslinje over dine automationer og tidsplaner med en editor til tidsplaner."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Hometable er allerede sat op."
+    }
+  }
+}

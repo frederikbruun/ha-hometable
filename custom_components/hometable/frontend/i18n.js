@@ -1,7 +1,7 @@
 // UI strings. Danish when Home Assistant runs in Danish, English otherwise.
 
 const da = {
-  title: "Tidsplan",
+  title: "Hometable",
   day: "Dag",
   week: "Uge",
   today: "I dag",
@@ -46,7 +46,7 @@ const da = {
   never: "Aldrig",
   edit: "Rediger",
   openInHa: "Åbn i Home Assistant",
-  editedOutside: "Ændret uden for Tidsplan. Rediger den i Home Assistant.",
+  editedOutside: "Ændret uden for Hometable. Rediger den i Home Assistant.",
   close: "Luk",
   delete: "Slet",
   confirmDelete: "Slet tidsplanen? Automationen fjernes fra Home Assistant.",
@@ -118,7 +118,7 @@ const da = {
 };
 
 const en = {
-  title: "Schedule",
+  title: "Hometable",
   day: "Day",
   week: "Week",
   today: "Today",
@@ -163,7 +163,7 @@ const en = {
   never: "Never",
   edit: "Edit",
   openInHa: "Open in Home Assistant",
-  editedOutside: "Changed outside Tidsplan. Edit it in Home Assistant.",
+  editedOutside: "Changed outside Hometable. Edit it in Home Assistant.",
   close: "Close",
   delete: "Delete",
   confirmDelete: "Delete this schedule? The automation is removed from Home Assistant.",

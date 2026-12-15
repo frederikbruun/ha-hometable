@@ -1,4 +1,4 @@
-// Tidsplan panel: a day and week timeline of automations and schedules.
+// Hometable panel: a day and week timeline of automations and schedules.
 import { LitElement, html, css, nothing } from "./lit.js";
 import { getStrings } from "./i18n.js";
 import { tokens, daylight, sheet } from "./styles.js";
@@ -44,7 +44,7 @@ function conditionLook(cond) {
   return { color: "#2AA733", icon: "mdi:code-braces" };
 }
 
-class TidsplanPanel extends LitElement {
+class HometablePanel extends LitElement {
   static properties = {
     hass: { attribute: false },
     narrow: { type: Boolean },
@@ -97,7 +97,7 @@ class TidsplanPanel extends LitElement {
     this._onKey = (ev) => {
       if (ev.key !== "Escape") return;
       if (this._editor) {
-        const editor = this.renderRoot.querySelector("tidsplan-editor");
+        const editor = this.renderRoot.querySelector("hometable-editor");
         if (editor?.dirty) this._showToast(this._t.unsaved);
         else this._editor = null;
       } else if (this._detailKey) this._detailKey = null;
@@ -170,7 +170,7 @@ class TidsplanPanel extends LitElement {
     const seq = (this._seq = (this._seq || 0) + 1);
     try {
       const data = await this.hass.callWS({
-        type: "tidsplan/overview",
+        type: "hometable/overview",
         start: isoDate(this._weekStart),
         days: 7,
       });
@@ -187,7 +187,7 @@ class TidsplanPanel extends LitElement {
 
   _restorePrefs() {
     try {
-      const prefs = JSON.parse(localStorage.getItem("tidsplan-prefs") || "{}");
+      const prefs = JSON.parse(localStorage.getItem("hometable-prefs") || "{}");
       if (prefs.view === "day" || prefs.view === "week") this._view = prefs.view;
       if (typeof prefs.showDisabled === "boolean") this._showDisabled = prefs.showDisabled;
       if (typeof prefs.groupByArea === "boolean") this._groupByArea = prefs.groupByArea;
@@ -199,7 +199,7 @@ class TidsplanPanel extends LitElement {
   _savePrefs() {
     try {
       localStorage.setItem(
-        "tidsplan-prefs",
+        "hometable-prefs",
         JSON.stringify({ view: this._view, showDisabled: this._showDisabled, groupByArea: this._groupByArea })
       );
     } catch (_err) {
@@ -370,7 +370,7 @@ class TidsplanPanel extends LitElement {
       </main>
       ${this._detailKey ? this._renderDetail() : nothing}
       ${this._editor
-        ? html`<tidsplan-editor
+        ? html`<hometable-editor
             ?dark=${this.hasAttribute("dark")}
             .hass=${this.hass}
             .L=${this._L}
@@ -384,7 +384,7 @@ class TidsplanPanel extends LitElement {
               if (ev.detail.deleted) this._fetch(true);
               else this._confirmLoaded(ev.detail.id);
             }}
-          ></tidsplan-editor>`
+          ></hometable-editor>`
         : nothing}
       ${this._toast ? html`<div class="toast" role="status">${this._toast}</div>` : nothing}
     `;
@@ -1694,6 +1694,6 @@ class TidsplanPanel extends LitElement {
   ];
 }
 
-if (!customElements.get("tidsplan-panel")) {
-  customElements.define("tidsplan-panel", TidsplanPanel);
+if (!customElements.get("hometable-panel")) {
+  customElements.define("hometable-panel", HometablePanel);
 }

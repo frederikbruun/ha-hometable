@@ -1,1 +1,1 @@
-"""Tests for Tidsplan."""
+"""Tests for Hometable."""
