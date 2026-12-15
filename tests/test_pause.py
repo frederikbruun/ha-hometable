@@ -135,3 +135,18 @@ async def test_pause_dates_are_checked(hass: HomeAssistant, hass_ws_client) -> N
     assert pause["targets"] == "all"
     await hass.async_block_till_done()
     assert _state(hass, "automation.morgen") == "on"  # not started yet
+
+
+async def test_resume_one_automation_during_a_vacation(hass: HomeAssistant, hass_ws_client) -> None:
+    manager = await _setup(hass)
+    await manager.async_set_vacation(True)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/pause/release", "entity_id": "automation.aften"})
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.aften") == "on"
+    assert _state(hass, "automation.morgen") == "off"
+    await manager.async_reconcile()  # stays resumed
+    assert _state(hass, "automation.aften") == "on"
+    assert manager.paused_until("automation.aften") is None
+    assert manager.paused_until("automation.morgen") == "indefinite"
