@@ -176,3 +176,32 @@ Farver og UI er hentet fra Homeys Schedules-side:
 - **Detaljer:** opdelt i "Hændelse" og "Standard" med farvet sidebjælke og enhedschips, og "Kun hvis"-betingelser har farvede ikoner
 - **Editor:** forbundne dagknapper, en radioliste til Klokkeslæt, Solopgang og Solnedgang, og pr. enhed vælgere for Hændelse og Standard med lysstyrke-slider og farvevælger
 - Mørkt tema følger stadig Home Assistants farver
+
+## v0.2.1: anden review-runde (15. dec. 2026)
+
+Fem agenter har reviewet projektet og én har set på sikkerheden. Rettet med regressionstests (110 tests i alt), én commit pr. rettelse:
+
+Fejl:
+- **Rækkefølgen af enheder** gik tabt, når en enhed ikke gjorde noget ved start. Den genskabes nu ud fra begge faser
+- **Betingelser inde i handlinger** (choose-grene med trigger-id) blev ignoreret på tidslinjen. Ugedage fra grenene bruges nu, og andre betingelser markeres
+- **Sol-forskydninger over midnat** og start = slut afvises nu med en forklaring, og hele året tjekkes dag for dag
+- **En tidsplan, der kører lige nu,** efterlod enheder tændt, når den blev ændret, slået fra eller slettet. Hometable spørger nu, om enhederne skal sættes til standard (ny kommando `hometable/apply_end`)
+- **X og Annuller** smed ændringer væk uden at spørge. Nu spørger editoren "Kassér ændringer?"
+- **Standardtilstanden ignorerede betingelserne**, mens teksten påstod det modsatte. Det er nu sagt ærligt, og en ny indstilling tjekker betingelserne ved slut også
+
+Sikkerhed:
+- NaN og uendelig afvises, og startdatoen skal ligge inden for 10 år fra i dag
+- Oversigten er begrænset: dubletter fjernes, og der er loft over regler og forekomster pr. automation og i alt
+- Et fingeraftryk af automationen forhindrer, at Hometable gemmer oven i eller sletter en tidsplan, der er ændret et andet sted. Link til HA's editor URL-kodes
+- CI har et skrivebeskyttet token, actions er låst til commit-SHA, og Dependabot holder dem opdaterede
+- Lits licenstekst ligger nu ved siden af `lit.js`
+
+UI:
+- Kontrast efter WCAG AA: dæmpet tekst, accentfarve og fejlfarve. Kategori-ikoner får hvide eller mørke symboler efter kontrast
+- Roligere farver til medie, stemning og planlægger, og "Andet" er grå med et tandhjul. Automationens eget ikon bruges, hvis den har et
+- Ugevisning på mobil er en liste pr. dag, og "I dag" er en ikonknap på mobil
+- "Gruppér efter område" er skjult i ugevisning, og nye tidsplaner starter på alle dage
+- Tekster: "Hvert 15. minut", "Under tidsplanen" i stedet for "Hændelse", "Deaktiveret", sol-betingelser i klart sprog
+- Tilgængelighed: labels på menu, filtre og +-knap, rækker læser deres resumé op, og fokus flyttes ind i og tilbage fra ark
+
+Stadig åbent (forslag fra reviewet): import fra Scheduler-component, kopiér tidsplan, ferie-/fraværstilstand.
