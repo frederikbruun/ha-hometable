@@ -195,6 +195,8 @@ def _check_target_actions(model: dict[str, Any]) -> dict[str, Any]:
         raise vol.Invalid("at least one device must do something at the start")
     if model["end"] is not None and model["end"] == model["start"]:
         raise vol.Invalid("start and end are the same time")
+    if model["end"] is None or not model["conditions"]:
+        model["end_conditions"] = False
     return model
 
 
@@ -211,6 +213,9 @@ MODEL_SCHEMA = vol.All(
             vol.Optional("conditions", default=list): vol.All(
                 [CONDITION_SCHEMA], vol.Length(max=10)
             ),
+            # False: the conditions only gate the start, and the default state is
+            # always restored. True: the end is skipped too when they are not met.
+            vol.Optional("end_conditions", default=False): bool,
             vol.Required("targets"): vol.All(
                 [TARGET_SCHEMA], vol.Length(min=1, max=30), _unique_targets
             ),
@@ -422,6 +427,10 @@ def to_automation(
                 "conditions": [
                     {"condition": "trigger", "id": TRIGGER_ID_END},
                     *_weekday_condition(end_days),
+                    *(
+                        condition_config(c)
+                        for c in (model["conditions"] if model["end_conditions"] else [])
+                    ),
                 ],
                 "sequence": [
                     call
@@ -588,9 +597,12 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
             start_order.append(entity_id)
 
         overnight = False
+        end_conditions = False
         if end is not None:
             end_days, end_extra = _split_branch(options[1], TRIGGER_ID_END)
-            _expect(not end_extra)
+            # The end either has no extra conditions or exactly the start's.
+            end_conditions = bool(end_extra)
+            _expect(not end_extra or end_extra == extra)
             if sorted(end_days, key=WEEKDAYS.index) != sorted(days, key=WEEKDAYS.index):
                 _expect(set(end_days) == set(shift_days(days)))
                 overnight = True
@@ -612,6 +624,7 @@ def from_automation(config: dict[str, Any] | None) -> dict[str, Any] | None:
                 "start": start,
                 "end": end,
                 "conditions": conditions,
+                "end_conditions": end_conditions,
                 "targets": [targets[e] for e in merge_orders(start_order, end_order)],
             }
         )

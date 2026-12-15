@@ -286,6 +286,21 @@ class HometableEditor extends LitElement {
                   <option value="above">${t.condAbove}</option>
                 </select>
               </label>
+              ${m.conditions.length && this._hasEnd
+                ? html`<div class="rowline endcond">
+                    <span class="grow">
+                      ${t.endConditions}
+                      <span class="sub">${m.end_conditions ? t.endConditionsOn : t.endConditionsOff}</span>
+                    </span>
+                    <button
+                      class="switch"
+                      role="switch"
+                      aria-checked=${!!m.end_conditions}
+                      aria-label=${t.endConditions}
+                      @click=${() => this._edit((c) => (c.end_conditions = !c.end_conditions))}
+                    ></button>
+                  </div>`
+                : nothing}
             </div>
             ${m.conditions.some((c) => "entity_id" in c)
               ? html`<datalist id="tp-entities">
@@ -704,6 +719,7 @@ class HometableEditor extends LitElement {
       m.end = null;
       m.targets = m.targets.map((target) => ({ ...target, end: { type: "none" } }));
     }
+    m.end_conditions = !!(m.end_conditions && m.end && m.conditions.length);
     return m;
   }
 
@@ -1084,6 +1100,12 @@ class HometableEditor extends LitElement {
       .confirm {
         flex: 1 1 100%;
         font-size: 14px;
+      }
+      .endcond .sub {
+        display: block;
+        margin-top: 2px;
+        color: var(--tp-muted);
+        font-size: 13px;
       }
       .confirm.check {
         display: flex;

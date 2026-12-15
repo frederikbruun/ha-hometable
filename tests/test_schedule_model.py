@@ -166,7 +166,11 @@ def test_model_rule_is_block_or_point():
     assert model_rule(validate_model(copy.deepcopy(SINGLE))).type == "time"
 
 
-@pytest.mark.parametrize("raw", [EVENING, NIGHT, SINGLE], ids=["evening", "night", "single"])
+@pytest.mark.parametrize(
+    "raw",
+    [EVENING, NIGHT, SINGLE, {**EVENING, "end_conditions": True}],
+    ids=["evening", "night", "single", "end-conditions"],
+)
 async def test_generated_config_passes_home_assistant_validation(hass: HomeAssistant, raw):
     await async_setup_component(hass, "homeassistant", {})
     config = to_automation(validate_model(copy.deepcopy(raw)), AID)
@@ -285,3 +289,44 @@ def test_start_and_end_cannot_be_the_same():
     with pytest.raises(vol.Invalid) as err:
         validate_model(raw)
     assert "same time" in str(err.value)
+
+
+def test_default_state_ignores_conditions_by_default():
+    model = validate_model(copy.deepcopy(EVENING))
+    assert model["end_conditions"] is False
+    end_branch = to_automation(model, AID)["actions"][0]["choose"][1]
+    assert len(end_branch["conditions"]) == 2  # trigger id and weekdays only
+
+
+def test_end_conditions_roundtrip():
+    model = validate_model({**copy.deepcopy(EVENING), "end_conditions": True})
+    config = to_automation(model, AID)
+    start_branch, end_branch = config["actions"][0]["choose"]
+    assert end_branch["conditions"][2:] == start_branch["conditions"][2:]
+    back = from_automation(copy.deepcopy(config))
+    assert back is not None
+    back.pop("overnight")
+    assert back == {**model, "id": AID}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {**SINGLE, "end_conditions": True},
+        {**EVENING, "conditions": [], "end_conditions": True},
+    ],
+    ids=["no-end", "no-conditions"],
+)
+def test_end_conditions_needs_an_end_and_conditions(raw):
+    assert validate_model(copy.deepcopy(raw))["end_conditions"] is False
+
+
+def test_end_with_other_conditions_is_not_managed():
+    model = validate_model({**copy.deepcopy(EVENING), "end_conditions": True})
+    config = to_automation(model, AID)
+    config["actions"][0]["choose"][1]["conditions"][2] = {
+        "condition": "state",
+        "entity_id": "zone.home",
+        "state": "0",
+    }
+    assert from_automation(config) is None

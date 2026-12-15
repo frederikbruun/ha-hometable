@@ -326,6 +326,7 @@ class HometablePanel extends LitElement {
         start: { type: "time", time: minutesToHHMM(start) },
         end: { type: "time", time: minutesToHHMM((start + 120) % DAY_MIN) },
         conditions: [],
+        end_conditions: false,
         targets: [],
       };
     }
@@ -856,7 +857,11 @@ class HometablePanel extends LitElement {
                   </div>`
               : nothing}
             ${item.conditions.length
-              ? html`<h4 class="section-title">${t.onlyIf}</h4>
+              ? html`<h4 class="section-title">
+                    ${t.onlyIf}${item.model?.end
+                      ? html`<span class="hint">${item.model.end_conditions ? t.condBoth : t.condStartOnly}</span>`
+                      : nothing}
+                  </h4>
                   <div class="card rows">
                     ${item.conditions.map((c) => {
                       const look = conditionLook(c);
