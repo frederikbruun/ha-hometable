@@ -95,21 +95,21 @@ class PauseManager:
         """True if a pause stops this automation at that moment."""
         for pause in self.pauses:
             start, end = self._bounds(pause)
-            if start <= moment and (end is None or moment < end) and (
-                pause["targets"] == ALL or entity_id in pause["targets"]
-            ):
+            if start <= moment and (end is None or moment < end) and self._targets(pause, entity_id):
                 return True
         return False
+
+    @staticmethod
+    def _targets(pause: dict[str, Any], entity_id: str) -> bool:
+        if entity_id in pause.get("except", []):
+            return False
+        return pause["targets"] == ALL or entity_id in pause["targets"]
 
     def paused_until(self, entity_id: str) -> str | None:
         """When Hometable will switch this automation back on, if it switched it off."""
         if entity_id not in self.paused_by_us:
             return None
-        ends = [
-            self._bounds(p)[1]
-            for p in self.active()
-            if p["targets"] == ALL or entity_id in p["targets"]
-        ]
+        ends = [self._bounds(p)[1] for p in self.active() if self._targets(p, entity_id)]
         if not ends:
             return None
         if any(end is None for end in ends):
@@ -152,6 +152,18 @@ class PauseManager:
         await self.async_reconcile()
         return True
 
+    async def async_release(self, entity_id: str) -> None:
+        """Take one automation out of the pauses running now, and switch it back on."""
+        for pause in self.active():
+            if not self._targets(pause, entity_id):
+                continue
+            if pause["targets"] == ALL:
+                pause["except"] = sorted({*pause.get("except", []), entity_id})
+            else:
+                pause["targets"] = [e for e in pause["targets"] if e != entity_id]
+        self.pauses = [p for p in self.pauses if p["targets"]]
+        await self.async_reconcile()
+
     async def async_set_vacation(self, on: bool) -> None:
         if on:
             await self.async_set(ALL, dt_util.utcnow(), None, pause_id=VACATION_ID)
@@ -176,7 +188,8 @@ class PauseManager:
             else:
                 ids = pause["targets"]
             for entity_id in ids:
-                wanted.setdefault(entity_id, pause["id"])
+                if entity_id not in pause.get("except", []):
+                    wanted.setdefault(entity_id, pause["id"])
 
         to_off = []
         for entity_id, pause_id in wanted.items():
@@ -188,7 +201,8 @@ class PauseManager:
             if state is not None and state.state == STATE_ON:
                 to_off.append(entity_id)
                 self.paused_by_us[entity_id] = pause_id
-        to_on = [e for e, pid in self.paused_by_us.items() if pid not in active_ids]
+        # Switched back on: whatever no running pause wants off any more.
+        to_on = [e for e in self.paused_by_us if e not in wanted]
         for entity_id in to_on:
             del self.paused_by_us[entity_id]
 

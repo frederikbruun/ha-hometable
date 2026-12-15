@@ -50,6 +50,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_pause_list)
     websocket_api.async_register_command(hass, ws_pause_set)
     websocket_api.async_register_command(hass, ws_pause_delete)
+    websocket_api.async_register_command(hass, ws_pause_release)
 
 
 def _near_today(value: Any) -> date:
@@ -202,6 +203,19 @@ async def ws_pause_delete(
 ) -> None:
     """End or cancel a pause; what it switched off is switched back on."""
     connection.send_result(msg["id"], {"deleted": await _pauses(hass).async_delete(msg["pause_id"])})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hometable/pause/release", vol.Required("entity_id"): cv.entity_id}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_pause_release(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Resume one automation now, leaving the rest of its pause as it is."""
+    await _pauses(hass).async_release(msg["entity_id"])
+    connection.send_result(msg["id"], {})
 
 
 def _humanize(err: vol.Invalid) -> str:
