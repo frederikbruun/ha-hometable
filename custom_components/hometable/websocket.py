@@ -152,7 +152,12 @@ def _validated(connection: websocket_api.ActiveConnection, msg: dict[str, Any]) 
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "hometable/conflicts", vol.Required("model"): dict}
+    {
+        vol.Required("type"): "hometable/conflicts",
+        vol.Required("model"): dict,
+        # Items to leave out, e.g. the Scheduler schedule a conversion replaces.
+        vol.Optional("exclude", default=list): vol.All([str], vol.Length(max=20)),
+    }
 )
 @websocket_api.require_admin
 @callback
@@ -162,7 +167,8 @@ def ws_conflicts(
     """Which other schedules set the same devices at the same time as this one."""
     model = _validated(connection, msg)
     if model is not None:
-        connection.send_result(msg["id"], {"conflicts": conflicts_for_model(hass, model)})
+        conflicts = conflicts_for_model(hass, model, set(msg["exclude"]))
+        connection.send_result(msg["id"], {"conflicts": conflicts})
 
 
 @websocket_api.websocket_command(

@@ -96,6 +96,8 @@ class HometableEditor extends LitElement {
     _dirs: { state: true },
     active: { type: Boolean },
     fingerprint: { type: String },
+    notes: { attribute: false },
+    exclude: { attribute: false },
     _stale: { state: true },
     _resetOnDelete: { state: true },
     _confirmDiscard: { state: true },
@@ -191,6 +193,12 @@ class HometableEditor extends LitElement {
             </button>
           </header>
           <div class="sheet-body">
+            ${this.notes?.length
+              ? html`<div class="card notes" role="note">
+                  <strong>${t.convertedNotes}</strong>
+                  <ul>${this.notes.map((note) => html`<li>${note}</li>`)}</ul>
+                </div>`
+              : nothing}
             <div class="card namecard">
               <label class="sr" for="tp-name">${t.name}</label>
               <input
@@ -784,7 +792,12 @@ class HometableEditor extends LitElement {
     this._error = undefined;
     try {
       if (!this._conflictsSeen) {
-        const { conflicts } = await this.hass.callWS({ type: "hometable/conflicts", model: payload });
+        const { conflicts } = await this.hass.callWS({
+          type: "hometable/conflicts",
+          model: payload,
+          // When converting, the original being replaced is not a conflict.
+          ...(this.exclude?.length ? { exclude: this.exclude } : {}),
+        });
         this._conflictsSeen = true;
         if (conflicts.length) {
           // A warning, not a block: two schedules on one device can be intended.
@@ -1150,6 +1163,16 @@ class HometableEditor extends LitElement {
         margin-top: 2px;
         color: var(--tp-muted);
         font-size: 13px;
+      }
+      .notes {
+        padding: 12px 16px;
+        margin-bottom: 12px;
+        font-size: 14px;
+      }
+      .notes ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
+        color: var(--tp-muted);
       }
       .confirm.conflicts ul {
         margin: 6px 0 0;

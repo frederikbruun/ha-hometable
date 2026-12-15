@@ -77,6 +77,8 @@ class HometablePanel extends LitElement {
     _offerReset: { state: true },
     _compact: { state: true },
     _drag: { state: true },
+    _convertProblems: { state: true },
+    _offerDisable: { state: true },
   };
 
   constructor() {
@@ -369,6 +371,8 @@ class HometablePanel extends LitElement {
     targets = null,
     active = false,
     fingerprint = null,
+    notes = null,
+    exclude = null,
   } = {}) {
     if (!model) {
       const start = startMin ?? (minute === null ? 18 * 60 : (Math.round(minute / 15) * 15) % DAY_MIN);
@@ -384,7 +388,8 @@ class HometablePanel extends LitElement {
       };
     }
     this._detailKey = null;
-    this._editor = { model: structuredClone(model), date: isoDate(date), active, fingerprint };
+    this._converting = null;
+    this._editor = { model: structuredClone(model), date: isoDate(date), active, fingerprint, notes, exclude };
   }
 
   // ---------------------------------------------------------- drag to create
@@ -528,6 +533,15 @@ class HometablePanel extends LitElement {
       <main class="content">
         ${this._renderControls()}
         ${this._data?.truncated && !this._error ? html`<p class="note truncated" role="status">${t.truncated}</p>` : nothing}
+        ${this._offerDisable
+          ? html`<div class="note offer card" role="status">
+              <span>${t.offerDisableScheduler(this._offerDisable.name)}</span>
+              <div class="actions">
+                <button class="btn" @click=${() => (this._offerDisable = null)}>${t.keepBoth}</button>
+                <button class="btn primary" @click=${() => this._disableScheduler()}>${t.disableScheduler}</button>
+              </div>
+            </div>`
+          : nothing}
         ${this._error
           ? html`<div class="state-msg card">
               <p>${t.loadError}</p>
@@ -550,12 +564,21 @@ class HometablePanel extends LitElement {
             .model=${this._editor.model}
             ?active=${this._editor.active}
             .fingerprint=${this._editor.fingerprint}
+            .notes=${this._editor.notes}
+            .exclude=${this._editor.exclude}
             .date=${this._editor.date}
             .sun=${this._data?.sun || {}}
-            @editor-close=${() => (this._editor = null)}
+            @editor-close=${() => {
+              this._editor = null;
+              this._converting = null;
+            }}
             @editor-saved=${(ev) => {
               this._editor = null;
-              this._showToast(ev.detail.deleted ? this._t.deleted : this._t.saved);
+              // A converted Scheduler schedule would now run twice: offer to switch the old one off.
+              if (this._converting && !ev.detail.deleted) this._offerDisable = this._converting;
+              // The offer already says it was saved, and a toast would cover it.
+              else this._showToast(ev.detail.deleted ? this._t.deleted : this._t.saved);
+              this._converting = null;
               if (ev.detail.deleted) this._fetch(true);
               else this._confirmLoaded(ev.detail.id);
             }}
@@ -785,6 +808,7 @@ class HometablePanel extends LitElement {
             <div class="name">${item.name}</div>
             <div class="sub">
               ${!enabled ? html`<span class="badge">${t.disabled}</span>` : nothing}
+              ${item.kind === "scheduler" ? html`<span class="badge">${t.kindScheduler}</span>` : nothing}
               ${clash ? html`<ha-icon class="clash" icon="mdi:alert" title=${t.conflict}></ha-icon>` : nothing}
               ${item.conditional ? html`<ha-icon class="cond" icon="mdi:filter-variant" title=${t.onlyIf}></ha-icon>` : nothing}
               <span class="tnum">${summary}</span>
@@ -1056,7 +1080,14 @@ class HometablePanel extends LitElement {
     const enabled = this._enabled(item);
     const cat = categoryOf(item);
     const color = this._color(item);
-    const kind = item.kind === "schedule" ? t.kindSchedule : item.managed ? t.kindManaged : t.kindAutomation;
+    const kind =
+      item.kind === "schedule"
+        ? t.kindSchedule
+        : item.kind === "scheduler"
+        ? t.kindScheduler
+        : item.managed
+        ? t.kindManaged
+        : t.kindAutomation;
     const available = item.available !== false;
     const dateIso = isoDate(this._selected);
     const occ = item.occurrences.filter((o) => o.date === dateIso);
@@ -1095,7 +1126,7 @@ class HometablePanel extends LitElement {
             ${item.rules.length
               ? html`<h4 class="section-title">${t.event}<span class="hint">${t.eventHint}</span></h4>
                   <div class="card rows">
-                    ${item.rules.map((rule) => this._renderEventCard(item, rule, color))}
+                    ${item.rules.map((rule, index) => this._renderEventCard(item, rule, color, index))}
                   </div>`
               : html`<h4 class="section-title">${t.when}</h4>
                   <div class="card rows">
@@ -1162,6 +1193,15 @@ class HometablePanel extends LitElement {
                 </div>`
               : nothing}
             ${item.managed && !item.model ? html`<p class="note">${t.editedOutside}</p>` : nothing}
+            ${item.kind === "scheduler"
+              ? html`<p class="note">${t.schedulerNote}</p>`
+              : nothing}
+            ${this._convertProblems?.key === item.key
+              ? html`<div class="note problems" role="alert">
+                  <span>${t.cannotConvert}</span>
+                  <ul>${this._convertProblems.problems.map((p) => html`<li>${this._problemText(p)}</li>`)}</ul>
+                </div>`
+              : nothing}
             ${this._offerReset === item.key
               ? html`<div class="note reset">
                   <span>${t.offerReset}</span>
@@ -1170,6 +1210,11 @@ class HometablePanel extends LitElement {
               : nothing}
           </div>
           <footer class="sheet-foot">
+            ${item.kind === "scheduler"
+              ? html`<button class="btn primary" @click=${() => this._convertScheduler(item)}>
+                  <ha-icon icon="mdi:swap-horizontal"></ha-icon>${t.convert}
+                </button>`
+              : nothing}
             ${item.edit_url
               ? html`<button class="btn" @click=${() => this._navigate(item.edit_url)}>
                   <ha-icon icon="mdi:open-in-new"></ha-icon>${t.openInHa}
@@ -1191,13 +1236,48 @@ class HometablePanel extends LitElement {
     `;
   }
 
+  _problemText(problem) {
+    const text = this._t.problems[problem.code];
+    return typeof text === "function" ? text(problem) : text || problem.code;
+  }
+
+  /** Open the editor with a Hometable version of a Scheduler-component schedule. */
+  async _convertScheduler(item) {
+    try {
+      const { model, problems } = await this.hass.callWS({ type: "hometable/scheduler/convert", entity_id: item.entity_id });
+      if (!model) {
+        this._convertProblems = { key: item.key, problems: problems.filter((p) => !p.info) };
+        return;
+      }
+      this._convertProblems = null;
+      this._openEditor({ model, notes: problems.map((p) => this._problemText(p)), exclude: [item.key] });
+      this._converting = { entity_id: item.entity_id, name: item.name };
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
+  async _disableScheduler() {
+    const { entity_id: entityId } = this._offerDisable;
+    try {
+      await this.hass.callService("switch", "turn_off", { entity_id: entityId });
+      this._offerDisable = null;
+      this._showToast(this._t.schedulerDisabled);
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
   _closeDetail() {
+    this._convertProblems = null;
     this._detailKey = null;
     this._offerReset = null;
   }
 
-  _renderEventCard(item, rule, color) {
+  _renderEventCard(item, rule, color, index = 0) {
     const L = this._L;
+    // Scheduler-component slots each have their own actions.
+    const actions = item.rule_actions?.[index] ?? item.actions;
     const title = formatRule(rule, this.hass, L, false);
     const days = rule.days && rule.type !== "schedule" ? formatDays(rule.days, L) : "";
     return html`<div class="event" style="--c:${color}">
@@ -1207,8 +1287,8 @@ class HometablePanel extends LitElement {
         ? html`<div class="chips">${item.model.targets
             .filter((target) => target.start.type !== "none")
             .map((target) => this._targetChip(target, "start"))}</div>`
-        : item.actions.length
-        ? html`<div class="chips">${item.actions.map((a) => this._actionChip(a))}</div>`
+        : actions.length
+        ? html`<div class="chips">${actions.map((a) => this._actionChip(a))}</div>`
         : nothing}
     </div>`;
   }
@@ -1975,6 +2055,29 @@ class HometablePanel extends LitElement {
       }
       .lastrun {
         margin-top: 16px;
+      }
+      /* Stays in view until answered, wherever the timeline is scrolled. */
+      .note.offer {
+        position: fixed;
+        z-index: 6;
+        left: 50%;
+        bottom: calc(16px + env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        width: min(560px, calc(100% - 32px));
+        display: grid;
+        gap: 10px;
+        margin: 0;
+        padding: 14px 16px;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+      }
+      .note.offer .actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+      .note.problems ul {
+        margin: 6px 0 0;
+        padding-left: 18px;
       }
       .note.truncated {
         margin: 0 0 12px;
