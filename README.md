@@ -5,7 +5,7 @@
 
 # Hometable for Home Assistant
 
-**Your home's timetable.** Hometable adds a sidebar panel that shows every timed automation and schedule helper on one 24-hour timeline and in a week view, so you can see at a glance what your home does and when. Its colors and layout are inspired by Homey's *Schedules*. You can also create and edit schedules right in the panel.
+**Your home's timetable.** Hometable adds a sidebar panel that shows every timed automation and schedule helper on one 24-hour timeline and in a week view, so you can see at a glance what your home does and when. Its layout is inspired by Homey's *Schedules*. You can also create and edit schedules right in the panel.
 
 *Dansk version længere nede.*
 
@@ -75,7 +75,7 @@ Hometable is not affiliated with Homey or Athom.
 
 ## Dansk
 
-**Dit hjems køreplan.** Hometable tilføjer et panel i sidemenuen, der viser alle tidsstyrede automationer og planlægger-hjælpere på én 24-timers tidslinje og i en ugeoversigt. Farverne og opbygningen er inspireret af Homeys *Schedules*.
+**Dit hjems køreplan.** Hometable tilføjer et panel i sidemenuen, der viser alle tidsstyrede automationer og planlægger-hjælpere på én 24-timers tidslinje og i en ugeoversigt. Opbygningen er inspireret af Homeys *Schedules*.
 
 - **Dagvisning:** én række pr. automation med et rundt ikon i enhedstypens farve og en tynd grå tidsbane. Hændelser står i farve, og en grå markør viser, hvad klokken er.
 - **Ugevisning:** hele ugen som en kalender. På mobil bliver den til en liste pr. dag.

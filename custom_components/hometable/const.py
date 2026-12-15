@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "hometable"
-VERSION: Final = "0.5.0"
+VERSION: Final = "0.5.1"
 
 PANEL_URL_PATH: Final = "hometable"
 PANEL_COMPONENT_NAME: Final = "hometable-panel"
