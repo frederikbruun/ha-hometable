@@ -7,6 +7,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
@@ -16,9 +17,11 @@ from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
     build_overview,
+    is_active_now,
     sun_minutes_year,
 )
 from .schedule_model import (
+    end_service_calls,
     from_automation,
     new_id,
     overnight_over_year,
@@ -33,6 +36,7 @@ def async_register(hass: HomeAssistant) -> None:
     """Register the websocket commands."""
     websocket_api.async_register_command(hass, ws_overview)
     websocket_api.async_register_command(hass, ws_build)
+    websocket_api.async_register_command(hass, ws_apply_end)
 
 
 @websocket_api.websocket_command(
@@ -91,9 +95,11 @@ def ws_build(
         return
 
     automation_id = model.get("id")
+    old_model = None
     if automation_id:
         existing = _find_automation(hass, automation_id)
-        if existing is not None and from_automation(getattr(existing, "raw_config", None)) is None:
+        old_model = from_automation(getattr(existing, "raw_config", None)) if existing else None
+        if existing is not None and old_model is None:
             connection.send_error(
                 msg["id"],
                 "edited_outside",
@@ -123,5 +129,63 @@ def ws_build(
         return
     config = to_automation(model, automation_id, overnight=overnight)
     connection.send_result(
-        msg["id"], {"id": automation_id, "config": config, "overnight": overnight}
+        msg["id"],
+        {
+            "id": automation_id,
+            "config": config,
+            "overnight": overnight,
+            "stale_entities": _stale_entities(hass, old_model, model),
+        },
     )
+
+
+def _stale_entities(
+    hass: HomeAssistant, old: dict[str, Any] | None, new: dict[str, Any]
+) -> list[str]:
+    """Devices the running old schedule set, that the new one will not end.
+
+    Saving reloads the automation, and a reloaded automation never fires an end
+    trigger that it has missed. So if the old schedule is running right now,
+    devices it turned on would stay on: those removed from the schedule, or all
+    of them if the new schedule is not running now.
+    """
+    if old is None or not is_active_now(hass, old):
+        return []
+    entity = _find_automation(hass, old["id"])
+    state = hass.states.get(entity.entity_id) if entity is not None else None
+    if state is None or state.state != STATE_ON:
+        return []
+    with_end = [t["entity_id"] for t in old["targets"] if t["end"]["type"] != "none"]
+    if not is_active_now(hass, new):
+        return with_end
+    kept = {t["entity_id"] for t in new["targets"]}
+    return [entity_id for entity_id in with_end if entity_id not in kept]
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hometable/apply_end",
+        vol.Required("automation_id"): str,
+        vol.Optional("entity_ids"): [str],
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_apply_end(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Run a Hometable schedule's end actions now (its default state)."""
+    entity = _find_automation(hass, msg["automation_id"])
+    model = from_automation(getattr(entity, "raw_config", None)) if entity else None
+    if model is None:
+        connection.send_error(msg["id"], "not_found", "No Hometable schedule with this id.")
+        return
+    wanted = set(msg["entity_ids"]) if "entity_ids" in msg else None
+    applied = []
+    for call in end_service_calls(model, wanted):
+        domain, service = call["action"].split(".", 1)
+        await hass.services.async_call(
+            domain, service, call.get("data"), blocking=True, target=call["target"]
+        )
+        applied.append(call["target"]["entity_id"])
+    connection.send_result(msg["id"], {"applied": applied})

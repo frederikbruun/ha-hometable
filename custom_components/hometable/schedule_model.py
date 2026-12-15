@@ -290,6 +290,20 @@ def _service_call(entity_id: str, action: dict[str, Any]) -> dict[str, Any] | No
     return call
 
 
+def end_service_calls(
+    model: dict[str, Any], entity_ids: set[str] | None = None
+) -> list[dict[str, Any]]:
+    """The validated service calls of a schedule's end (default state)."""
+    calls = []
+    for target in model["targets"]:
+        if entity_ids is not None and target["entity_id"] not in entity_ids:
+            continue
+        call = _service_call(target["entity_id"], target["end"])
+        if call is not None:
+            calls.append(call)
+    return calls
+
+
 def condition_config(condition: dict[str, Any]) -> dict[str, Any]:
     kind = condition["type"]
     if kind == "someone_home":

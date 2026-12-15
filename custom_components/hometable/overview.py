@@ -66,6 +66,19 @@ def make_resolvers(hass: HomeAssistant) -> Resolvers:
     return Resolvers(sun=sun, entity=entity)
 
 
+def is_active_now(hass: HomeAssistant, model: dict[str, Any]) -> bool:
+    """True if a schedule with a start and an end is inside its block right now."""
+    if model.get("end") is None:
+        return False
+    now = dt_util.now()
+    today = now.date()
+    minute = now.hour * 60 + now.minute
+    for occ in expand_rules([model_rule(model)], None, today, 1, make_resolvers(hass)):
+        if occ["date"] == today.isoformat() and occ["start_min"] <= minute < occ["end_min"]:
+            return True
+    return False
+
+
 def sun_minutes_on(hass: HomeAssistant, day: date):
     """Callback for schedule_model: a sun event's minute of day on ``day``."""
     resolvers = make_resolvers(hass)
@@ -174,6 +187,7 @@ def _automation_item(
         "event_triggers": parsed.event_triggers,
         "managed": managed,
         "model": model,
+        "active_now": model is not None and is_active_now(hass, model),
     }
 
 

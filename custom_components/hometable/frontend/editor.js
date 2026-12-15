@@ -92,6 +92,9 @@ class HometableEditor extends LitElement {
     _error: { state: true },
     _confirmDelete: { state: true },
     _dirs: { state: true },
+    active: { type: Boolean },
+    _stale: { state: true },
+    _resetOnDelete: { state: true },
   };
 
   willUpdate(changed) {
@@ -111,6 +114,8 @@ class HometableEditor extends LitElement {
       this._m = m;
       this._picking = !m.targets.length;
       this._query = "";
+      this._stale = null;
+      this._resetOnDelete = true;
     }
   }
 
@@ -276,10 +281,31 @@ class HometableEditor extends LitElement {
             ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
           </div>
           <footer class="sheet-foot">
+            ${this._stale
+              ? html`<span class="confirm">${t.staleQuestion(this._stale.stale_entities.length)}</span>
+                  <button class="btn" ?disabled=${this._saving} @click=${() => this._commit(this._stale, false)}>${t.leaveAsIs}</button>
+                  <button class="btn primary" ?disabled=${this._saving} @click=${() => this._commit(this._stale, true)}>${t.resetNow}</button>`
+              : this._renderFooter()}
+          </footer>
+        </section>
+      </div>
+    `;
+  }
+
+  _renderFooter() {
+    const t = this.t;
+    const m = this._m;
+    return html`
             ${m.id
               ? this._confirmDelete
                 ? html`<span class="confirm">${t.confirmDelete}</span>
-                    <button class="btn danger" ?disabled=${this._saving} @click=${this._delete}>${t.delete}</button>
+                    ${this.active
+                      ? html`<label class="confirm check">
+                          <input type="checkbox" .checked=${this._resetOnDelete} @change=${(ev) => (this._resetOnDelete = ev.target.checked)} />
+                          ${t.resetOnDelete}
+                        </label>`
+                      : nothing}
+                    <button class="btn danger solid" ?disabled=${this._saving} @click=${this._delete}>${t.delete}</button>
                     <button class="btn" @click=${() => (this._confirmDelete = false)}>${t.cancel}</button>`
                 : html`<button class="btn danger" @click=${() => (this._confirmDelete = true)}>
                     <ha-icon icon="mdi:delete-outline"></ha-icon>${t.delete}
@@ -292,9 +318,6 @@ class HometableEditor extends LitElement {
                   <button class="btn primary" ?disabled=${this._saving} @click=${this._save}>
                     ${this._saving ? t.saving : t.save}
                   </button>`}
-          </footer>
-        </section>
-      </div>
     `;
   }
 
@@ -698,10 +721,35 @@ class HometableEditor extends LitElement {
     this._saving = true;
     this._error = undefined;
     try {
-      const { id, config } = await this.hass.callWS({ type: "hometable/build", model: payload });
-      await this.hass.callApi("POST", `config/automation/config/${id}`, config);
-      this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id } }));
+      const result = await this.hass.callWS({ type: "hometable/build", model: payload });
+      if (result.stale_entities?.length) {
+        // The schedule is running and saving would strand some devices: ask first.
+        this._stale = result;
+        return;
+      }
+      await this._commit(result, false);
     } catch (err) {
+      this._error = this._errorText(err);
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  async _commit(result, reset) {
+    this._saving = true;
+    try {
+      if (reset) {
+        await this.hass.callWS({
+          type: "hometable/apply_end",
+          automation_id: result.id,
+          entity_ids: result.stale_entities,
+        });
+      }
+      await this.hass.callApi("POST", `config/automation/config/${result.id}`, result.config);
+      this._stale = null;
+      this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id: result.id } }));
+    } catch (err) {
+      this._stale = null;
       this._error = this._errorText(err);
     } finally {
       this._saving = false;
@@ -711,6 +759,9 @@ class HometableEditor extends LitElement {
   async _delete() {
     this._saving = true;
     try {
+      if (this.active && this._resetOnDelete) {
+        await this.hass.callWS({ type: "hometable/apply_end", automation_id: this._m.id });
+      }
       await this.hass.callApi("DELETE", `config/automation/config/${this._m.id}`);
       this.dispatchEvent(new CustomEvent("editor-saved", { detail: { id: this._m.id, deleted: true } }));
     } catch (err) {
@@ -1014,6 +1065,11 @@ class HometableEditor extends LitElement {
       .confirm {
         flex: 1 1 100%;
         font-size: 14px;
+      }
+      .confirm.check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
       .section-title:first-of-type {
         margin-top: 22px;

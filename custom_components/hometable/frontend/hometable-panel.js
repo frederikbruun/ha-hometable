@@ -65,6 +65,7 @@ class HometablePanel extends LitElement {
     _toast: { state: true },
     _now: { state: true },
     _filtersOpen: { state: true },
+    _offerReset: { state: true },
   };
 
   constructor() {
@@ -286,11 +287,23 @@ class HometablePanel extends LitElement {
   }
 
   async _toggle(item) {
-    const service = this._enabled(item) ? "turn_off" : "turn_on";
+    const turningOff = this._enabled(item);
     try {
-      await this.hass.callService("automation", service, { entity_id: item.entity_id });
+      await this.hass.callService("automation", turningOff ? "turn_off" : "turn_on", { entity_id: item.entity_id });
+      // A schedule switched off mid-block never runs its end, so offer to do it now.
+      this._offerReset = turningOff && item.model && item.active_now ? item.key : null;
     } catch (_err) {
       this._showToast(this._t.errToggle);
+    }
+  }
+
+  async _applyEnd(item) {
+    try {
+      await this.hass.callWS({ type: "hometable/apply_end", automation_id: item.id });
+      this._offerReset = null;
+      this._showToast(this._t.resetDone);
+    } catch (err) {
+      this._showToast(err?.message || String(err));
     }
   }
 
@@ -304,7 +317,7 @@ class HometablePanel extends LitElement {
     this._showToast(this._t.errNotLoaded);
   }
 
-  _openEditor({ model = null, date = this._selected, minute = null } = {}) {
+  _openEditor({ model = null, date = this._selected, minute = null, active = false } = {}) {
     if (!model) {
       const start = minute === null ? 18 * 60 : (Math.round(minute / 15) * 15) % DAY_MIN;
       model = {
@@ -317,7 +330,7 @@ class HometablePanel extends LitElement {
       };
     }
     this._detailKey = null;
-    this._editor = { model: structuredClone(model), date: isoDate(date) };
+    this._editor = { model: structuredClone(model), date: isoDate(date), active };
   }
 
   _rulerClick(ev, date) {
@@ -375,6 +388,7 @@ class HometablePanel extends LitElement {
             .hass=${this.hass}
             .L=${this._L}
             .model=${this._editor.model}
+            ?active=${this._editor.active}
             .date=${this._editor.date}
             .sun=${this._data?.sun || {}}
             @editor-close=${() => (this._editor = null)}
@@ -792,7 +806,7 @@ class HometablePanel extends LitElement {
     const subtitle = [kind, item.area_name, !available ? t.unavailable : null].filter(Boolean).join(", ");
     const endTargets = item.model?.end ? item.model.targets.filter((target) => target.end.type !== "none") : [];
     return html`
-      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && (this._detailKey = null)}>
+      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this._closeDetail()}>
         <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title">
           <header class="sheet-head">
             <span class="cat" style="--c:${color}"><ha-icon icon=${cat.icon}></ha-icon></span>
@@ -806,7 +820,7 @@ class HometablePanel extends LitElement {
                   @click=${() => this._toggle(item)}
                 ></button>`
               : nothing}
-            <button class="icon-btn" aria-label=${t.close} @click=${() => (this._detailKey = null)}>
+            <button class="icon-btn" aria-label=${t.close} @click=${() => this._closeDetail()}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>
           </header>
@@ -870,6 +884,12 @@ class HometablePanel extends LitElement {
                 </div>`
               : nothing}
             ${item.managed && !item.model ? html`<p class="note">${t.editedOutside}</p>` : nothing}
+            ${this._offerReset === item.key
+              ? html`<div class="note reset">
+                  <span>${t.offerReset}</span>
+                  <button class="btn primary" @click=${() => this._applyEnd(item)}>${t.resetNow}</button>
+                </div>`
+              : nothing}
           </div>
           <footer class="sheet-foot">
             ${item.edit_url
@@ -878,7 +898,7 @@ class HometablePanel extends LitElement {
                 </button>`
               : nothing}
             ${item.model
-              ? html`<button class="btn primary" @click=${() => this._openEditor({ model: item.model })}>
+              ? html`<button class="btn primary" @click=${() => this._openEditor({ model: item.model, active: item.active_now })}>
                   <ha-icon icon="mdi:pencil"></ha-icon>${t.edit}
                 </button>`
               : nothing}
@@ -886,6 +906,11 @@ class HometablePanel extends LitElement {
         </section>
       </div>
     `;
+  }
+
+  _closeDetail() {
+    this._detailKey = null;
+    this._offerReset = null;
   }
 
   _renderEventCard(item, rule, color) {
@@ -1538,6 +1563,11 @@ class HometablePanel extends LitElement {
       }
       .lastrun {
         margin-top: 16px;
+      }
+      .note.reset {
+        display: grid;
+        gap: 10px;
+        justify-items: start;
       }
       .note {
         margin: 16px 0 0;

@@ -232,3 +232,108 @@ async def test_build_refuses_sun_offset_across_midnight(hass: HomeAssistant, has
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "sun_crosses_midnight"
+
+
+
+RUNNING_ID = "hometable_aa00bb11cc22"
+RUNNING = {
+    "name": "Kører nu",
+    "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    "start": {"type": "time", "time": "11:30"},
+    "end": {"type": "time", "time": "12:30"},
+    "targets": [
+        {"entity_id": "light.stue", "start": {"type": "on"}, "end": {"type": "off"}},
+        {"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}},
+    ],
+}
+
+
+def _fix_local_now(monkeypatch, when: str) -> None:
+    """Pin "now" for Hometable only (freezing all time breaks the test auth tokens)."""
+    from datetime import datetime
+
+    from homeassistant.util import dt as dt_util
+
+    fixed = datetime.fromisoformat(when)
+    monkeypatch.setattr(dt_util, "now", lambda time_zone=None: fixed)
+
+
+async def test_running_schedule_edit_offers_to_reset_devices(
+    hass: HomeAssistant, hass_ws_client, monkeypatch
+) -> None:
+    """Regression: editing a running schedule left devices on until tomorrow."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-14T12:00:00+01:00")
+    model = validate_model(copy.deepcopy(RUNNING))
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hometable/overview"})
+    items = (await client.receive_json())["result"]["items"]
+    assert next(i for i in items if i["id"] == RUNNING_ID)["active_now"]
+
+    # Removing a device while it runs: only that device needs its default state.
+    edited = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "targets": [RUNNING["targets"][0]]}
+    await client.send_json({"id": 2, "type": "hometable/build", "model": edited})
+    assert (await client.receive_json())["result"]["stale_entities"] == ["switch.kaffe"]
+
+    # Ending before now: every device needs its default state.
+    moved = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "end": {"type": "time", "time": "11:50"}}
+    await client.send_json({"id": 3, "type": "hometable/build", "model": moved})
+    stale = (await client.receive_json())["result"]["stale_entities"]
+    assert sorted(stale) == ["light.stue", "switch.kaffe"]
+
+    # A change that keeps it running needs nothing.
+    later = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "end": {"type": "time", "time": "13:00"}}
+    await client.send_json({"id": 4, "type": "hometable/build", "model": later})
+    assert (await client.receive_json())["result"]["stale_entities"] == []
+
+    # Applying the default state calls exactly the end services.
+    calls = []
+    hass.services.async_register("light", "turn_off", calls.append)
+    hass.services.async_register("switch", "turn_off", calls.append)
+    await client.send_json(
+        {"id": 5, "type": "hometable/apply_end", "automation_id": RUNNING_ID, "entity_ids": ["switch.kaffe"]}
+    )
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    assert msg["result"]["applied"] == ["switch.kaffe"]
+    assert [(c.domain, c.service, c.data["entity_id"]) for c in calls] == [
+        ("switch", "turn_off", "switch.kaffe")
+    ]
+
+
+async def test_not_running_needs_no_reset(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-14T15:00:00+01:00")
+    model = validate_model(copy.deepcopy(RUNNING))
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    edited = {**copy.deepcopy(RUNNING), "id": RUNNING_ID, "targets": [RUNNING["targets"][0]]}
+    await client.send_json({"id": 1, "type": "hometable/build", "model": edited})
+    assert (await client.receive_json())["result"]["stale_entities"] == []
+
+
+async def test_apply_end_refuses_unknown_and_non_admin(
+    hass: HomeAssistant, hass_ws_client, hass_read_only_access_token
+) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": "1001"})
+    assert (await client.receive_json())["error"]["code"] == "not_found"
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    await reader.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": MANAGED_ID})
+    assert (await reader.receive_json())["error"]["code"] == "unauthorized"
