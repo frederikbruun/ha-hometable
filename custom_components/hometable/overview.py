@@ -338,13 +338,16 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
 CONFLICT_CHECK_DAYS = 7
 
 
-def conflicts_for_model(hass: HomeAssistant, model: dict[str, Any]) -> list[dict[str, Any]]:
+def conflicts_for_model(
+    hass: HomeAssistant, model: dict[str, Any], exclude: set[str] | None = None
+) -> list[dict[str, Any]]:
     """What a schedule being edited would clash with over the coming week."""
     start = dt_util.now().date()
     others = [
         item
         for item in build_overview(hass, start, CONFLICT_CHECK_DAYS)["items"]
         if not (model.get("id") and item.get("id") == model["id"])
+        and item["key"] not in (exclude or set())
     ]
     draft = {
         "key": "__draft__",

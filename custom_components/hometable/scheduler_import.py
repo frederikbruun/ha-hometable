@@ -147,6 +147,15 @@ def _item(
     ]
     entities: list[str] = []
     actions = []
+    rule_actions = [
+        [
+            {"action": a["service"], "entity_ids": _slot_entities({"actions": [a]})}
+            for a in slot.get("actions") or []
+            if isinstance(a, dict) and isinstance(a.get("service"), str)
+        ]
+        for slot in slots
+        if _slot_rule(slot, week)
+    ]
     for slot in slots:
         for e in _slot_entities(slot):
             if e not in entities:
@@ -182,6 +191,7 @@ def _item(
         "conditions": conditions,
         "conditional": bool(conditions),
         "actions": actions[:8],
+        "rule_actions": [r[:8] for r in rule_actions],
         "targets": device_entities(entities),
         "event_triggers": [],
         "managed": False,

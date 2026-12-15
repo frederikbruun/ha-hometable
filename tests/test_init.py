@@ -478,6 +478,10 @@ async def test_conflicts_in_overview_and_for_a_draft(hass: HomeAssistant, hass_w
     }
     await client.send_json({"id": 3, "type": "hometable/conflicts", "model": hallway})
     assert (await client.receive_json())["result"]["conflicts"] == []
+    # Leaving out the other automation (as when converting) leaves nothing to clash with.
+    goodnight_key = items["2001"]["key"]
+    await client.send_json({"id": 4, "type": "hometable/conflicts", "model": draft, "exclude": [goodnight_key]})
+    assert (await client.receive_json())["result"]["conflicts"] == []
 
 
 class _FakeSchedulerEntity:
@@ -525,6 +529,7 @@ async def test_scheduler_component_schedules(hass: HomeAssistant, hass_ws_client
     assert coffee_item["name"] == "Kaffe" and coffee_item["enabled"]
     assert coffee_item["targets"] == ["switch.kaffe"]
     assert [o["start"] for o in coffee_item["occurrences"]] == ["06:45", "06:45"]
+    assert coffee_item["rule_actions"] == [[{"action": "switch.turn_on", "entity_ids": ["switch.kaffe"]}]]
     assert "switch.schedule_zzz" not in by_key  # odd data is skipped, not an error
 
     await client.send_json({"id": 2, "type": "hometable/scheduler/convert", "entity_id": "switch.schedule_a1b2c3"})
