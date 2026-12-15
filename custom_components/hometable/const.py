@@ -35,3 +35,7 @@ MAX_DAYS: Final = 14
 MAX_YEARS_AWAY: Final = 10
 # A time_pattern that fires more often than this per day is drawn as a band.
 MAX_DOTS_PER_DAY: Final = 48
+# Keep the overview payload bounded, whatever the automations contain.
+MAX_RULES_PER_ITEM: Final = 100
+MAX_OCCURRENCES_PER_ITEM: Final = 1500
+MAX_OCCURRENCES_TOTAL: Final = 25000

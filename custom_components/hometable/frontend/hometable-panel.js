@@ -369,6 +369,7 @@ class HometablePanel extends LitElement {
       </div>
       <main class="content">
         ${this._renderControls()}
+        ${this._data?.truncated && !this._error ? html`<p class="note truncated" role="status">${t.truncated}</p>` : nothing}
         ${this._error
           ? html`<div class="state-msg card">
               <p>${t.loadError}</p>
@@ -1568,6 +1569,9 @@ class HometablePanel extends LitElement {
       }
       .lastrun {
         margin-top: 16px;
+      }
+      .note.truncated {
+        margin: 0 0 12px;
       }
       .note.reset {
         display: grid;

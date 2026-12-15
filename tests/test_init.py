@@ -349,3 +349,35 @@ async def test_overview_rejects_far_off_dates(hass: HomeAssistant, hass_ws_clien
     msg = await client.receive_json()
     assert not msg["success"]
     assert msg["error"]["code"] == "invalid_format"
+
+
+async def test_overview_is_bounded(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
+    """Lots of time triggers must not produce an unbounded payload."""
+    from custom_components.hometable import overview
+
+    monkeypatch.setattr(overview, "MAX_OCCURRENCES_PER_ITEM", 30)
+    monkeypatch.setattr(overview, "MAX_OCCURRENCES_TOTAL", 40)
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    times = [f"{h:02d}:{m:02d}:00" for h in range(24) for m in (0, 30)]
+    many = {
+        "id": "1001",
+        "alias": "Mange tider",
+        # Duplicates are dropped before expanding.
+        "triggers": [{"trigger": "time", "at": t} for t in times + times],
+        "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.stue"}}],
+    }
+    other = {**many, "id": "1002", "alias": "Flere tider"}
+    assert await async_setup_component(hass, "automation", {"automation": [many, other]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 7})
+    result = (await client.receive_json())["result"]
+    first, second = (next(i for i in result["items"] if i["id"] == key) for key in ("1001", "1002"))
+    assert len(first["rules"]) == 48
+    assert len(first["occurrences"]) == 30 and first["truncated"]
+    assert first["occurrences"][0]["date"] == "2026-12-14"
+    assert len(second["occurrences"]) == 10 and second["truncated"]
+    assert result["truncated"]

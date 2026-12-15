@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+import json
 import logging
 from typing import Any
 
@@ -14,7 +15,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.util import dt as dt_util
 
-from .const import SCHEDULE_WEEKDAYS
+from .const import (
+    MAX_OCCURRENCES_PER_ITEM,
+    MAX_OCCURRENCES_TOTAL,
+    MAX_RULES_PER_ITEM,
+    SCHEDULE_WEEKDAYS,
+)
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
 from .schedule_model import (
@@ -128,6 +134,26 @@ def _model_conditions(model: dict[str, Any]) -> list[dict[str, Any]]:
     return [describe_condition(condition_config(c)) for c in model["conditions"]]
 
 
+def unique_rules(rules: list[TimeRule]) -> list[TimeRule]:
+    """Drop duplicate rules (same times and days) and cap how many are kept."""
+    seen: set[str] = set()
+    result = []
+    for rule in rules:
+        key = json.dumps(rule.as_dict(), sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            result.append(rule)
+    return result[:MAX_RULES_PER_ITEM]
+
+
+def _capped(occurrences: list[dict[str, Any]], limit: int) -> tuple[list[dict[str, Any]], bool]:
+    """Keep the earliest ``limit`` occurrences."""
+    if len(occurrences) <= limit:
+        return occurrences, False
+    occurrences.sort(key=lambda occ: (occ["date"], occ["start_min"]))
+    return occurrences[:limit], True
+
+
 def _automation_items(
     hass: HomeAssistant, start: date, days: int, resolvers: Resolvers
 ) -> list[dict[str, Any]]:
@@ -158,7 +184,7 @@ def _automation_item(
         conditional = bool(model["conditions"])
         window = None
     else:
-        rules = parsed.rules
+        rules = unique_rules(parsed.rules)
         conditions = parsed.conditions
         conditional = parsed.conditional
         window = parsed.windows
@@ -269,6 +295,11 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
             for event in ("sunrise", "sunset")
         }
     items = _automation_items(hass, start, days, resolvers) + _schedule_items(hass, start, days)
+    budget = MAX_OCCURRENCES_TOTAL
+    for item in items:
+        limit = max(min(budget, MAX_OCCURRENCES_PER_ITEM), 0)
+        item["occurrences"], item["truncated"] = _capped(item["occurrences"], limit)
+        budget -= len(item["occurrences"])
     return {
         "generated_at": dt_util.now().isoformat(),
         "timezone": str(dt_util.get_default_time_zone()),
@@ -276,4 +307,5 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         "days": days,
         "sun": sun,
         "items": items,
+        "truncated": any(item["truncated"] for item in items),
     }
