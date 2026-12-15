@@ -9,13 +9,14 @@ check runs at start-up, so a restart in the middle of a pause is harmless.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 import logging
 import secrets
 from typing import Any
 
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.storage import Store
@@ -38,6 +39,10 @@ def day_start(day: date) -> datetime:
     return dt_util.as_utc(datetime.combine(day, time.min, tzinfo=dt_util.get_default_time_zone()))
 
 
+class TooManyPauses(Exception):
+    """There are already as many pauses as Hometable keeps."""
+
+
 class PauseManager:
     """Keeps pauses, and the automations they switched off, in step."""
 
@@ -53,6 +58,9 @@ class PauseManager:
         self._on_start = on_start
         self.pauses: list[dict[str, Any]] = []
         self.paused_by_us: dict[str, str] = {}
+        # Already off when their pause began: left alone, even if switched on by hand.
+        self.left_off: dict[str, str] = {}
+        self._lock = asyncio.Lock()
         self._unsub: CALLBACK_TYPE | None = None
         self._listeners: list[Callable[[], None]] = []
 
@@ -63,11 +71,17 @@ class PauseManager:
         data = await self._store.async_load() or {}
         self.pauses = [p for p in data.get("pauses", []) if isinstance(p, dict)]
         self.paused_by_us = dict(data.get("paused_by_us", {}))
+        self.left_off = dict(data.get("left_off", {}))
+
+    def _data(self) -> dict[str, Any]:
+        return {"pauses": self.pauses, "paused_by_us": self.paused_by_us, "left_off": self.left_off}
 
     def _save(self) -> None:
-        self._store.async_delay_save(
-            lambda: {"pauses": self.pauses, "paused_by_us": self.paused_by_us}, 1
-        )
+        self._store.async_delay_save(self._data, 1)
+
+    async def async_flush(self) -> None:
+        """Write now (the delayed save may not have run yet)."""
+        await self._store.async_save(self._data())
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -140,7 +154,10 @@ class PauseManager:
             "reason": reason,
             "reset": reset,
         }
-        self.pauses = [p for p in self.pauses if p["id"] != pause_id][: MAX_PAUSES - 1] + [pause]
+        others = [p for p in self.pauses if p["id"] != pause_id]
+        if len(others) >= MAX_PAUSES:
+            raise TooManyPauses
+        self.pauses = [*others, pause]
         await self.async_reconcile()
         return pause
 
@@ -172,6 +189,12 @@ class PauseManager:
 
     async def async_reconcile(self, _now: datetime | None = None) -> None:
         """Switch automations off and on so they match the pauses right now."""
+        # One at a time: two overlapping runs could each think the other's
+        # automation is theirs and strand it switched off.
+        async with self._lock:
+            await self._reconcile()
+
+    async def _reconcile(self) -> None:
         now = dt_util.utcnow()
         # Finished pauses are forgotten.
         self.pauses = [p for p in self.pauses if (end := self._bounds(p)[1]) is None or end > now]
@@ -197,14 +220,25 @@ class PauseManager:
                 if self.paused_by_us[entity_id] not in active_ids:
                     self.paused_by_us[entity_id] = pause_id  # handed over to another pause
                 continue  # already ours; a manual switch-on during the pause is respected
+            if entity_id in self.left_off:
+                continue  # was off when the pause began; what happens to it now is up to you
             state = self.hass.states.get(entity_id)
             if state is not None and state.state == STATE_ON:
                 to_off.append(entity_id)
                 self.paused_by_us[entity_id] = pause_id
-        # Switched back on: whatever no running pause wants off any more.
-        to_on = [e for e in self.paused_by_us if e not in wanted]
-        for entity_id in to_on:
+            elif state is not None and state.state != STATE_UNAVAILABLE:
+                self.left_off[entity_id] = pause_id
+        self.left_off = {e: pid for e, pid in self.left_off.items() if e in wanted}
+        # Switched back on: whatever no running pause wants off any more. One that
+        # is unavailable right now is kept, and switched on at a later check.
+        to_on = []
+        for entity_id in [e for e in self.paused_by_us if e not in wanted]:
+            state = self.hass.states.get(entity_id)
+            if state is not None and state.state == STATE_UNAVAILABLE:
+                continue
             del self.paused_by_us[entity_id]
+            if state is not None:
+                to_on.append(entity_id)
 
         if to_off:
             resets = [
@@ -218,9 +252,8 @@ class PauseManager:
                 except Exception:  # noqa: BLE001 - a failed reset must not stop the pause
                     _LOGGER.exception("Could not set devices to their default state")
             await self._call("turn_off", to_off)
-        existing = [e for e in to_on if self.hass.states.get(e) is not None]
-        if existing:
-            await self._call("turn_on", existing)
+        if to_on:
+            await self._call("turn_on", to_on)
         self._save()
         self._schedule_next(now)
         for listener in list(self._listeners):
@@ -257,6 +290,15 @@ class PauseManager:
         if self._unsub:
             self._unsub()
             self._unsub = None
+
+    async def async_remove(self) -> None:
+        """Hometable is being removed: switch back on what it switched off, forget the rest."""
+        async with self._lock:
+            self.async_unload()
+            if self.paused_by_us:
+                await self._call("turn_on", list(self.paused_by_us))
+            self.pauses, self.paused_by_us, self.left_off = [], {}, {}
+            await self._store.async_remove()
 
     def as_list(self) -> list[dict[str, Any]]:
         return [dict(p) for p in sorted(self.pauses, key=lambda p: p["start"])]
