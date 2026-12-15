@@ -639,3 +639,29 @@ async def test_card_script_loads_for_everyone(hass: HomeAssistant) -> None:
     await _setup(hass)
     urls = hass.data[DATA_EXTRA_MODULE_URL].urls if hasattr(hass.data[DATA_EXTRA_MODULE_URL], "urls") else hass.data[DATA_EXTRA_MODULE_URL]
     assert any("hometable-card.js" in url for url in urls)
+
+
+async def test_card_shows_overnight_schedules_as_running(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
+    """Regression: at 03:00 a 22:00-07:00 schedule was missing from "running now"."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-15T03:00:00+01:00")
+    assert await async_setup_component(hass, "homeassistant", {})
+    model = validate_model(
+        {
+            "name": "Natlys",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "start": {"type": "time", "time": "22:00"},
+            "end": {"type": "time", "time": "07:00"},
+            "targets": [{"entity_id": "light.gang", "start": {"type": "on", "brightness": 5}, "end": {"type": "off"}}],
+        }
+    )
+    assert await async_setup_component(hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    card = (await client.receive_json())["result"]
+    assert [(e["name"], e["until"]) for e in card["running"]] == [("Natlys", "2026-12-15T07:00:00+01:00")]
+    tonight = next(e for e in card["events"] if e["phase"] == "start")
+    assert tonight["at"] == "2026-12-15T22:00:00+01:00" and tonight["until"] == "2026-12-16T07:00:00+01:00"
