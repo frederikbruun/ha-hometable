@@ -1,0 +1,114 @@
+"""Tests for reading and converting Scheduler-component schedules."""
+
+from datetime import time, timedelta
+
+import pytest
+
+from custom_components.hometable.scheduler_import import convert, parse_days, parse_point
+from custom_components.hometable.schedule_model import validate_model
+
+
+def _slot(start, stop=None, actions=None, conditions=None, **extra):
+    slot = {"start": start, "stop": stop, "conditions": conditions or [], "condition_type": None,
+            "track_conditions": False, "actions": actions if actions is not None else [], **extra}
+    return slot
+
+
+def _schedule(timeslots, weekdays=("daily",), **extra):
+    return {"schedule_id": "abc123", "weekdays": list(weekdays), "start_date": None, "end_date": None,
+            "timeslots": timeslots, "repeat_type": "repeat", "name": "Kaffe", "enabled": True, **extra}
+
+
+ON = {"service": "switch.turn_on", "entity_id": "switch.kaffe", "service_data": {}}
+OFF = {"service": "switch.turn_off", "entity_id": "switch.kaffe", "service_data": {}}
+
+
+@pytest.mark.parametrize(
+    ("text", "kind", "at", "event", "offset"),
+    [
+        ("07:00", "fixed", time(7, 0), None, timedelta(0)),
+        ("07:30:00", "fixed", time(7, 30), None, timedelta(0)),
+        ("sunrise+00:30", "sun", None, "sunrise", timedelta(minutes=30)),
+        ("sunset-01:00:00", "sun", None, "sunset", timedelta(hours=-1)),
+    ],
+)
+def test_parse_point(text, kind, at, event, offset):
+    point = parse_point(text)
+    assert (point.kind, point.at, point.event, point.offset) == (kind, at, event, offset)
+
+
+def test_parse_point_rejects_junk():
+    assert parse_point("noon+1") is None
+    assert parse_point(None) is None
+
+
+def test_parse_days():
+    assert parse_days(["daily"]) == frozenset(range(7))
+    assert parse_days(["workday"]) == frozenset(range(5))
+    assert parse_days(["weekend", "mon"]) == frozenset({0, 5, 6})
+    assert parse_days([]) == frozenset(range(7))
+
+
+def test_single_time_becomes_a_schedule_without_end():
+    result = convert(_schedule([_slot("06:45", actions=[ON])], weekdays=["mon", "tue"]))
+    assert result["problems"] == []
+    model = validate_model(result["model"])
+    assert model["name"] == "Kaffe"
+    assert model["days"] == ["mon", "tue"]
+    assert model["start"] == {"type": "time", "time": "06:45"}
+    assert model["end"] is None
+    assert model["targets"] == [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "none"}}]
+
+
+def test_two_slot_day_becomes_schedule_and_default():
+    light_on = {"service": "light.turn_on", "entity_id": "light.stue", "service_data": {"brightness": 153}}
+    light_off = {"service": "light.turn_off", "entity_id": "light.stue", "service_data": {}}
+    result = convert(_schedule([_slot("sunset-00:15", "23:00:00", [light_on]), _slot("23:00:00", "sunset-00:15", [light_off])]))
+    assert result["problems"] == []
+    model = validate_model(result["model"])
+    assert model["start"] == {"type": "sun", "event": "sunset", "offset": -15}
+    assert model["end"] == {"type": "time", "time": "23:00"}
+    assert model["targets"] == [
+        {"entity_id": "light.stue", "start": {"type": "on", "brightness": 60}, "end": {"type": "off"}}
+    ]
+
+
+def test_heating_scheme_picks_the_shorter_slot_as_the_schedule():
+    warm = {"service": "climate.set_temperature", "entity_id": "climate.stue", "service_data": {"temperature": 21}}
+    cool = {"service": "climate.set_temperature", "entity_id": "climate.stue", "service_data": {"temperature": 17}}
+    result = convert(_schedule([_slot("22:00", "06:00", [cool]), _slot("06:00", "22:00", [warm])]))
+    model = validate_model(result["model"])
+    assert (model["start"]["time"], model["end"]["time"]) == ("22:00", "06:00")
+    assert model["targets"][0]["start"] == {"type": "temperature", "temperature": 17.0}
+    assert model["targets"][0]["end"] == {"type": "temperature", "temperature": 21.0}
+
+
+def test_approximations_are_reported_but_still_convert():
+    cond = {"entity_id": "binary_sensor.home", "attribute": None, "value": "on", "match_type": "is"}
+    result = convert(_schedule([_slot("07:00:30", "08:00", [ON], [cond])], weekdays=["workday"]))
+    codes = {p["code"] for p in result["problems"]}
+    assert codes == {"workday", "seconds", "no_end_action"}
+    assert all(p.get("info") for p in result["problems"])
+    model = validate_model(result["model"])
+    assert model["days"] == ["mon", "tue", "wed", "thu", "fri"]
+    assert model["conditions"] == [{"type": "state", "entity_id": "binary_sensor.home", "state": "on"}]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "code"),
+    [
+        (_schedule([_slot("07:00", actions=[ON])], start_date="2026-12-01"), "dates"),
+        (_schedule([_slot("07:00", actions=[ON])], repeat_type="single"), "repeat"),
+        (_schedule([_slot("07:00", "08:00", [ON]), _slot("08:00", "09:00", [OFF]), _slot("09:00", "07:00", [ON])]), "slots"),
+        (_schedule([_slot("07:00", actions=[{"service": "notify.mobile", "entity_id": None, "service_data": {}}])]), "action"),
+        (_schedule([_slot("07:00", actions=[{"service": "light.turn_on", "entity_id": "light.a", "service_data": {"effect": "x"}}])]), "action"),
+        (_schedule([_slot("07:00", actions=[ON], conditions=[{"entity_id": "sensor.t", "attribute": None, "value": "5", "match_type": "not"}])]), "condition"),
+        (_schedule([_slot("07:00", actions=[])]), "no_actions"),
+        (_schedule([]), "no_slots"),
+    ],
+    ids=["dates", "single", "three-slots", "notify", "extra-data", "not-condition", "no-actions", "no-slots"],
+)
+def test_what_cannot_be_converted(schedule, code):
+    result = convert(schedule)
+    assert result["model"] is None
+    assert code in {p["code"] for p in result["problems"] if not p.get("info")}

@@ -478,3 +478,59 @@ async def test_conflicts_in_overview_and_for_a_draft(hass: HomeAssistant, hass_w
     }
     await client.send_json({"id": 3, "type": "hometable/conflicts", "model": hallway})
     assert (await client.receive_json())["result"]["conflicts"] == []
+
+
+class _FakeSchedulerEntity:
+    """What Scheduler-component keeps in hass.data for each schedule."""
+
+    def __init__(self, entity_id, schedule, enabled=True):
+        self.entity_id = entity_id
+        self.schedule = schedule
+        self.enabled = enabled
+
+
+async def test_scheduler_component_schedules(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    coffee = {
+        "schedule_id": "a1b2c3",
+        "weekdays": ["daily"],
+        "start_date": None,
+        "end_date": None,
+        "timeslots": [
+            {"start": "06:45:00", "stop": None, "conditions": [], "condition_type": None, "track_conditions": False,
+             "actions": [{"service": "switch.turn_on", "entity_id": "switch.kaffe", "service_data": {}}]}
+        ],
+        "repeat_type": "repeat",
+        "name": "Kaffe",
+        "enabled": True,
+    }
+    broken = {"schedule_id": "zzz", "timeslots": "not a list", "weekdays": None}
+    hass.data["scheduler"] = {
+        "coordinator": object(),
+        "schedules": {
+            "a1b2c3": _FakeSchedulerEntity("switch.schedule_a1b2c3", coffee),
+            "zzz": _FakeSchedulerEntity("switch.schedule_zzz", broken),
+            "off": _FakeSchedulerEntity("switch.schedule_off", coffee, enabled=False),
+        },
+    }
+    hass.states.async_set("switch.schedule_a1b2c3", "on", {"friendly_name": "Kaffe"})
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 2})
+    items = [i for i in (await client.receive_json())["result"]["items"] if i["kind"] == "scheduler"]
+    by_key = {i["key"]: i for i in items}
+    assert "switch.schedule_off" not in by_key
+    coffee_item = by_key["switch.schedule_a1b2c3"]
+    assert coffee_item["name"] == "Kaffe" and coffee_item["enabled"]
+    assert coffee_item["targets"] == ["switch.kaffe"]
+    assert [o["start"] for o in coffee_item["occurrences"]] == ["06:45", "06:45"]
+    assert "switch.schedule_zzz" not in by_key  # odd data is skipped, not an error
+
+    await client.send_json({"id": 2, "type": "hometable/scheduler/convert", "entity_id": "switch.schedule_a1b2c3"})
+    result = (await client.receive_json())["result"]
+    assert result["model"]["start"] == {"type": "time", "time": "06:45"}
+    assert result["problems"] == []
+
+    await client.send_json({"id": 3, "type": "hometable/scheduler/convert", "entity_id": "switch.nope"})
+    assert (await client.receive_json())["error"]["code"] == "not_found"
