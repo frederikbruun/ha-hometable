@@ -83,6 +83,7 @@ class HometablePanel extends LitElement {
     _offerDisable: { state: true },
     _pauseSheet: { state: true },
     _settings: { state: true },
+    _runs: { state: true },
   };
 
   constructor() {
@@ -180,6 +181,87 @@ class HometablePanel extends LitElement {
   updated(changed) {
     this._moveFocus(changed);
     this._scrollWeek();
+    if ((changed.has("_data") || changed.has("_selected")) && this._data) this._fetchRuns();
+  }
+
+  // ---------------------------------------------------- planned vs actual
+
+  /** ISO time of local midnight on a date, in Home Assistant's time zone. */
+  _zonedMidnight(dateIso) {
+    const zone = this.hass.config.time_zone;
+    const [y, m, d] = dateIso.split("-").map(Number);
+    let utc = Date.UTC(y, m - 1, d);
+    for (let i = 0; i < 2; i++) {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-US", {
+          timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
+        }).formatToParts(new Date(utc)).map((p) => [p.type, p.value])
+      );
+      const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+      utc -= shown - Date.UTC(y, m - 1, d);
+    }
+    return new Date(utc);
+  }
+
+  /**
+   * When each automation actually ran on the shown day, from the logbook. Only
+   * for today and earlier days, and only for the day view.
+   */
+  async _fetchRuns() {
+    const dateIso = isoDate(this._selected);
+    const todayIso = isoDate(this._now);
+    if (dateIso > todayIso || this._runs?.date === dateIso && this._runs.fetched > Date.now() - 60000) return;
+    const entityIds = (this._data.items || [])
+      .filter((item) => item.kind === "automation" && item.occurrences.some((o) => o.date === dateIso))
+      .map((item) => item.entity_id);
+    if (!entityIds.length) return;
+    const start = this._zonedMidnight(dateIso);
+    const end = new Date(Math.min(start.getTime() + 86400000 + 3600000, Date.now()));
+    try {
+      const entries = await this.hass.callWS({
+        type: "logbook/get_events",
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        entity_ids: entityIds,
+      });
+      const byEntity = {};
+      for (const entry of entries) {
+        if (!entry.entity_id || !String(entry.message || "").startsWith("triggered")) continue;
+        (byEntity[entry.entity_id] ||= []).push(entry.when * 1000);
+      }
+      this._runs = { date: dateIso, start: start.getTime(), byEntity, fetched: Date.now() };
+    } catch (_err) {
+      // Without the logbook (recorder off) the timeline simply shows no runs.
+      this._runs = { date: dateIso, start: start.getTime(), byEntity: {}, fetched: Date.now(), unavailable: true };
+    }
+  }
+
+  /** For a planned minute on the shown day: the run time, false if it did not run, or null (future/unknown). */
+  _runAt(item, minute) {
+    const runs = this._runs;
+    if (!runs || runs.unavailable || runs.date !== isoDate(this._selected) || item.kind !== "automation") return null;
+    // Switched off or paused: not running is expected, so nothing to report.
+    if (!this._enabled(item) || item.paused_until) return null;
+    const planned = runs.start + minute * 60000;
+    if (planned > Date.now() - 60000) return null;
+    const hits = runs.byEntity[item.entity_id] || [];
+    const hit = hits.find((when) => Math.abs(when - planned) <= 3 * 60000);
+    return hit ?? false;
+  }
+
+  /** The planned moments of the shown day with what happened, for the detail sheet. */
+  _plannedMoments(item) {
+    const dateIso = isoDate(this._selected);
+    const moments = [];
+    for (const o of item.occurrences) {
+      if (o.date !== dateIso || o.kind === "band" || o.kind === "pattern") continue;
+      if (!o.continued) moments.push({ minute: o.start_min, kind: o.kind === "step" ? "step" : o.end_min != null ? "start" : "point" });
+      if (o.end_min != null && o.kind !== "step" && !o.continues) moments.push({ minute: o.end_min, kind: "end" });
+    }
+    return moments
+      .sort((a, b) => a.minute - b.minute)
+      .map((m) => ({ ...m, run: this._runAt(item, m.minute) }));
   }
 
   async _moveFocus(changed) {
@@ -875,10 +957,53 @@ class HometablePanel extends LitElement {
     `;
   }
 
+  /** HH:MM of a moment in Home Assistant's time zone. */
+  _clockOf(ms) {
+    return new Date(ms).toLocaleTimeString("en-GB", {
+      timeZone: this.hass.config.time_zone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+  }
+
+  _renderRuns(item) {
+    if (item.kind !== "automation" || !this._runs || this._runs.date !== isoDate(this._selected)) return nothing;
+    const t = this._t;
+    const moments = this._plannedMoments(item).filter((m) => m.run !== null);
+    if (!moments.length) return nothing;
+    return html`<h4 class="section-title">${t.plannedActual}<span class="hint">${item.managed ? t.plannedActualManagedHint : t.plannedActualHint}</span></h4>
+      <div class="card rows">
+        ${moments.map(
+          (m) => html`<div class="rowline">
+            <span class="runmark static ${m.run === false ? "miss" : "ok"}"></span>
+            <span class="grow tnum">${t.plannedAt(minutesToHHMM(m.minute))}${m.kind === "end" ? ` · ${t.phaseEnd}` : m.kind === "step" ? ` · ${t.phaseStep}` : ""}</span>
+            <span class="val tnum">${m.run === false ? t.didNotRun : t.ranAt(this._clockOf(m.run))}</span>
+          </div>`
+        )}
+        ${item.id
+          ? html`<button class="rowline clickable pauserow" @click=${() => this._navigate(`/config/automation/trace/${encodeURIComponent(item.id)}`)}>
+              <ha-icon icon="mdi:timeline-text-outline"></ha-icon>
+              <span class="grow">${t.openTraces}</span>
+              <ha-icon class="chev" icon="mdi:open-in-new"></ha-icon>
+            </button>`
+          : nothing}
+      </div>`;
+  }
+
+  _runMark(item, minute) {
+    const run = this._runAt(item, minute);
+    if (run === null) return nothing;
+    const t = this._t;
+    const label = run === false ? t.didNotRun : t.ranAt(this._clockOf(run));
+    return html`<span class="runmark ${run === false ? "miss" : "ok"}" style="left:${pct(minute)}" title=${label}></span>`;
+  }
+
   _renderOcc(item, o) {
     if (o.kind === "step") {
-      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>`;
+      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>${this._runMark(item, o.start_min)}`;
     }
+    const marks = o.paused ? nothing : html`${!o.continued && o.kind !== "band" && o.kind !== "pattern" ? this._runMark(item, o.start_min) : nothing}${o.end_min != null && !o.continues && o.kind !== "band" ? this._runMark(item, o.end_min) : nothing}`;
     if (o.end_min !== null && o.end_min !== undefined) {
       const width = ((o.end_min - o.start_min) / DAY_MIN) * 100;
       const cls = [
@@ -889,11 +1014,12 @@ class HometablePanel extends LitElement {
         o.paused ? "paused" : "",
       ].join(" ");
       const label = o.kind === "band" ? this._summary(item) : `${o.start}–${o.end}`;
-      return html`<div class=${cls} style="left:${pct(o.start_min)};width:${width}%" title=${label}></div>`;
+      return html`<div class=${cls} style="left:${pct(o.start_min)};width:${width}%" title=${label}></div>${marks}`;
     }
     return html`<div class="pt ${o.kind === "pattern" ? "small" : ""} ${o.paused ? "paused" : ""}" style="left:${pct(o.start_min)}" title=${o.start}>
-      <span class="pt-time tnum">${o.start}</span>
-    </div>`;
+        <span class="pt-time tnum">${o.start}</span>
+      </div>
+      ${marks}`;
   }
 
   // ------------------------------------------------------------ week view
@@ -1198,6 +1324,7 @@ class HometablePanel extends LitElement {
                     </div>
                   </div>`
               : nothing}
+            ${this._renderRuns(item)}
             ${item.conflicts?.length
               ? html`<h4 class="section-title">
                     ${t.conflicts}<span class="hint">${t.conflictHint}</span>
@@ -2229,6 +2356,28 @@ class HometablePanel extends LitElement {
         margin: 0;
         padding: 14px 16px;
         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+      }
+      .runmark {
+        position: absolute;
+        top: calc(50% + 9px);
+        width: 8px;
+        height: 8px;
+        margin-left: -4px;
+        border-radius: 50%;
+        z-index: 2;
+        pointer-events: auto;
+      }
+      .runmark.ok {
+        background: #2aa733;
+      }
+      .runmark.miss {
+        background: var(--tp-surface);
+        box-shadow: inset 0 0 0 2px #d93f0b;
+      }
+      .runmark.static {
+        position: static;
+        flex: none;
+        margin: 0 4px;
       }
       .stepmark {
         position: absolute;
