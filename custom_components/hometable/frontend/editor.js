@@ -670,6 +670,7 @@ class HometableEditor extends LitElement {
     if (!m.name) return t.errName;
     if (!m.days.length) return t.errDays;
     if (!m.targets.length) return t.errTargets;
+    if (m.end && JSON.stringify(m.end) === JSON.stringify(m.start)) return t.errSame;
     if (m.targets.every((target) => target.start.type === "none")) return t.errStartAction;
     if (m.conditions.some((c) => "entity_id" in c && !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(c.entity_id))) return t.errEntity;
     return null;
@@ -678,6 +679,7 @@ class HometableEditor extends LitElement {
   _errorText(err, deleting = false) {
     const t = this.t;
     if (err?.code === "ambiguous_overnight") return t.errOvernight;
+    if (err?.code === "sun_crosses_midnight") return t.errSunMidnight;
     if (err?.code === "edited_outside") return t.editedOutside;
     const status = err?.status_code;
     const message = err?.body?.message || err?.message || err?.error || (typeof err === "string" ? err : "");

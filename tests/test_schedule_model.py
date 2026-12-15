@@ -14,6 +14,7 @@ from custom_components.hometable.schedule_model import (
     merge_orders,
     model_rule,
     overnight_over_year,
+    points_stay_within_day,
     to_automation,
     validate_model,
 )
@@ -258,3 +259,29 @@ def test_merge_orders():
     assert merge_orders(["b"], ["a", "b"]) == ["a", "b"]
     assert merge_orders(["a", "c"], ["b", "c"]) == ["a", "b", "c"]
     assert merge_orders([], ["a"]) == ["a"]
+
+
+def test_sun_offset_must_stay_within_the_day():
+    """Regression: sunset + 2.5 h lands after midnight in June and runs on the wrong weekday."""
+    model = validate_model(
+        {
+            **copy.deepcopy(SINGLE),
+            "days": ["fri"],
+            "start": {"type": "sun", "event": "sunset", "offset": 150},
+            "end": {"type": "time", "time": "06:00"},
+            "targets": [{"entity_id": "switch.kaffe", "start": {"type": "on"}, "end": {"type": "off"}}],
+        }
+    )
+    june = lambda point: 21 * 60 + 57  # noqa: E731
+    december = lambda point: 15 * 60 + 50  # noqa: E731
+    assert points_stay_within_day(model, [december])
+    assert not points_stay_within_day(model, [december, june])
+
+
+def test_start_and_end_cannot_be_the_same():
+    raw = copy.deepcopy(SINGLE)
+    raw["end"] = {"type": "time", "time": "06:30"}
+    raw["targets"][0]["end"] = {"type": "off"}
+    with pytest.raises(vol.Invalid) as err:
+        validate_model(raw)
+    assert "same time" in str(err.value)

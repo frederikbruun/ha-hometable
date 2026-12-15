@@ -80,9 +80,13 @@ def sun_minutes_on(hass: HomeAssistant, day: date):
 
 
 def sun_minutes_year(hass: HomeAssistant) -> list:
-    """Resolvers for 24 dates spread over the coming year."""
+    """Resolvers for every day of the coming year.
+
+    Sampling every day (not every few weeks) matters: the latest sunset can fall
+    between samples and flip an overnight decision by a few minutes.
+    """
     today = dt_util.now().date()
-    return [sun_minutes_on(hass, today + timedelta(days=15 * i)) for i in range(25)]
+    return [sun_minutes_on(hass, today + timedelta(days=i)) for i in range(366)]
 
 
 def _area(
