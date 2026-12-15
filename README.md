@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="custom_components/hometable/brand/dark_logo@2x.png">
+  <img alt="Hometable" src="custom_components/hometable/brand/logo@2x.png" height="72">
+</picture>
+
 # Hometable for Home Assistant
 
 **Your home's timetable.** Hometable adds a sidebar panel that shows every timed automation and schedule helper on one 24-hour timeline and in a week view, so you can see at a glance what your home does and when. Its colors and layout are inspired by Homey's *Schedules*. You can also create and edit schedules right in the panel.
