@@ -314,21 +314,43 @@ export function formatRelative(iso, L) {
   return date.toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+// One palette for the whole frontend. The hues are spread evenly round the
+// wheel and share one lightness and saturation band (picked in OKLCH), so the
+// colors are clear and lively without any one of them shouting. Each fill keeps
+// 3:1 against a white icon, except the yellow, which gets a dark one.
+export const COLORS = {
+  yellow: "#F8CC2F",
+  orange: "#E76F32",
+  rose: "#DC5588",
+  violet: "#9A68DA",
+  indigo: "#6674DE",
+  blue: "#3892E4",
+  cyan: "#179EB7",
+  teal: "#00A685",
+  green: "#49A550",
+  slate: "#6E7B90",
+  slateDark: "#A9B8D2",
+  gray: "#898D91",
+  // Fill behind white text (5.3:1), also used for selection and links.
+  accent: "#4061DB",
+  sunrise: "#EF7F16",
+  sunset: "#8952DB",
+};
+
 // Device categories with the colors and round icons used on the timeline.
-// Colors follow the Homey Schedules palette (light, climate, covers, ...).
 export const CATEGORIES = {
-  light: { color: "#F0A913", icon: "mdi:lightbulb", da: "Lys", en: "Light" },
-  climate: { color: "#F37E00", icon: "mdi:thermometer", da: "Klima", en: "Climate" },
-  cover: { color: "#75B300", icon: "mdi:blinds-horizontal", da: "Vinduesafdækning", en: "Window covering" },
-  fan: { color: "#16AFA6", icon: "mdi:fan", da: "Ventilator", en: "Fan" },
-  plug: { color: "#B8197E", icon: "mdi:power-plug", da: "Stikkontakt", en: "Wall plug" },
-  mood: { color: "#A855F7", icon: "mdi:creation", da: "Stemning", en: "Mood" },
-  media: { color: "#4F46E5", icon: "mdi:speaker", da: "Medie", en: "Media" },
-  garden: { color: "#2AA733", icon: "mdi:robot-mower", da: "Have og robot", en: "Garden and robot" },
-  security: { color: "#51AAFC", icon: "mdi:shield-home", da: "Sikkerhed", en: "Security" },
+  light: { color: COLORS.yellow, icon: "mdi:lightbulb", da: "Lys", en: "Light" },
+  climate: { color: COLORS.orange, icon: "mdi:thermometer", da: "Klima", en: "Climate" },
+  cover: { color: COLORS.teal, icon: "mdi:blinds-horizontal", da: "Vinduesafdækning", en: "Window covering" },
+  fan: { color: COLORS.cyan, icon: "mdi:fan", da: "Ventilator", en: "Fan" },
+  plug: { color: COLORS.rose, icon: "mdi:power-plug", da: "Stikkontakt", en: "Wall plug" },
+  mood: { color: COLORS.violet, icon: "mdi:creation", da: "Stemning", en: "Mood" },
+  media: { color: COLORS.indigo, icon: "mdi:speaker", da: "Medie", en: "Media" },
+  garden: { color: COLORS.green, icon: "mdi:robot-mower", da: "Have og robot", en: "Garden and robot" },
+  security: { color: COLORS.blue, icon: "mdi:shield-home", da: "Sikkerhed", en: "Security" },
   // Slate reads well on white but disappears on a dark track, hence a lighter dark-mode shade.
-  helper: { color: "#334155", dark: "#94A3B8", icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
-  advanced: { color: "#8A8F98", icon: "mdi:cog-outline", da: "Andet", en: "Other" },
+  helper: { color: COLORS.slate, dark: COLORS.slateDark, icon: "mdi:calendar-range", da: "Planlægger", en: "Schedule helper" },
+  advanced: { color: COLORS.gray, icon: "mdi:cog-outline", da: "Andet", en: "Other" },
 };
 
 function luminance(hex) {
@@ -342,13 +364,28 @@ function luminance(hex) {
 
 const DARK_INK = "#1C1C1C";
 
-/** White or near-black, whichever has the higher contrast on ``hex``. */
+/** ``hex`` mixed 72% toward near-black: a deep shade of the same hue. */
+function deepShade(hex) {
+  const value = hex.replace("#", "");
+  const ink = DARK_INK.replace("#", "");
+  const parts = [0, 2, 4].map((i) => {
+    const mixed = parseInt(value.slice(i, i + 2), 16) * 0.28 + parseInt(ink.slice(i, i + 2), 16) * 0.72;
+    return Math.round(mixed).toString(16).padStart(2, "0");
+  });
+  return `#${parts.join("")}`;
+}
+
+/**
+ * Glyph color for an icon on ``hex``: white when it reaches the 3:1 that WCAG asks
+ * of icons, so the badges look alike. On light fills such as the yellow, a deep
+ * shade of the same hue, which reads better than black.
+ */
 export function onColor(hex) {
   if (!/^#[0-9a-f]{6}$/i.test(hex || "")) return "#fff";
   const bg = luminance(hex);
   const white = 1.05 / (bg + 0.05);
   const dark = (bg + 0.05) / (luminance(DARK_INK) + 0.05);
-  return white >= dark ? "#fff" : DARK_INK;
+  return white >= 3 || white >= dark ? "#fff" : deepShade(hex);
 }
 
 /** Inline style for a .cat badge: its fill and a readable glyph color. */
@@ -392,4 +429,4 @@ export function categoryOf(item) {
   return categoryForDomain(known);
 }
 
-export const SUN_COLORS = { sunrise: "#FF8400", sunset: "#7500FB" };
+export const SUN_COLORS = { sunrise: COLORS.sunrise, sunset: COLORS.sunset };

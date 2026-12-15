@@ -19,6 +19,7 @@ import {
   mondayOf,
   nowInZone,
   weekdayIndex,
+  COLORS,
   SUN_COLORS,
   WEEKDAY_KEYS,
   catStyle,
@@ -35,7 +36,7 @@ const DAY_MIN = 1440;
 const SNAP_MIN = 5;
 const MIN_DRAG_MIN = 15;
 const LONG_PRESS_MS = 350;
-const OFF_COLOR = "#B1B1B9";
+const OFF_COLOR = "#BBBEC1";
 // Below this width the week is shown as a day-by-day list instead of a grid.
 const COMPACT_QUERY = "(max-width: 720px)";
 
@@ -46,13 +47,13 @@ function pct(min) {
 // Small colored icons for conditions, in the spirit of Homey's condition list.
 function conditionLook(cond) {
   if (cond.type === "numeric_state" && cond.entity_ids?.[0] === "zone.home")
-    return { color: "#ADE127", icon: cond.below === 1 ? "mdi:home-export-outline" : "mdi:home" };
-  if (cond.type === "time") return { color: "#007FF7", icon: "mdi:clock-outline" };
-  if (cond.type === "numeric_state") return { color: "#FB8A3F", icon: "mdi:thermometer" };
-  if (cond.type === "state") return { color: "#51AAFC", icon: "mdi:toggle-switch-outline" };
-  if (cond.type === "zone") return { color: "#ADE127", icon: "mdi:map-marker" };
+    return { color: COLORS.green, icon: cond.below === 1 ? "mdi:home-export-outline" : "mdi:home" };
+  if (cond.type === "time") return { color: COLORS.accent, icon: "mdi:clock-outline" };
+  if (cond.type === "numeric_state") return { color: COLORS.orange, icon: "mdi:thermometer" };
+  if (cond.type === "state") return { color: COLORS.blue, icon: "mdi:toggle-switch-outline" };
+  if (cond.type === "zone") return { color: COLORS.green, icon: "mdi:map-marker" };
   if (cond.type === "sun") return { color: SUN_COLORS.sunset, icon: "mdi:weather-sunset" };
-  return { color: "#2AA733", icon: "mdi:code-braces" };
+  return { color: COLORS.gray, icon: "mdi:code-braces" };
 }
 
 class HometablePanel extends LitElement {
@@ -820,7 +821,7 @@ class HometablePanel extends LitElement {
 
     if (!(this._data?.items || []).some((item) => item.timed)) {
       return html`<div class="state-msg card">
-        <span class="cat big" style=${catStyle("#0069D9")}><ha-icon icon="mdi:calendar-clock"></ha-icon></span>
+        <span class="cat big" style=${catStyle(COLORS.accent)}><ha-icon icon="mdi:calendar-clock"></ha-icon></span>
         <p class="strong">${t.empty}</p>
         <p class="muted">${t.emptyHint}</p>
         <button class="btn primary" @click=${() => this._openEditor()}>${t.newSchedule}</button>
@@ -1338,7 +1339,7 @@ class HometablePanel extends LitElement {
                       (c) => html`<div class="rowline clickable" role="button" tabindex="0"
                         @click=${() => (this._detailKey = c.key)}
                         @keydown=${(ev) => ev.key === "Enter" && (this._detailKey = c.key)}>
-                        <span class="cat small" style=${catStyle("#E8A33D")}><ha-icon icon="mdi:alert"></ha-icon></span>
+                        <span class="cat small" style=${catStyle(COLORS.yellow)}><ha-icon icon="mdi:alert"></ha-icon></span>
                         <span class="grow">${formatConflict(c, this.hass, L)}</span>
                         <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
                       </div>`
@@ -1377,13 +1378,13 @@ class HometablePanel extends LitElement {
                   </div>
                   ${item.paused_until
                     ? html`<div class="rowline">
-                        <span class="cat small" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
+                        <span class="cat small" style=${catStyle(COLORS.teal)}><ha-icon icon="mdi:beach"></ha-icon></span>
                         <span class="grow">${this._pausedText(item)}</span>
                         <button class="btn" @click=${() => this._resume(item)}>${t.resumeNow}</button>
                       </div>`
                     : item.timed
                     ? html`<button class="rowline clickable pauserow pauseopen" @click=${() => (this._pauseSheet = { item })}>
-                        <span class="cat small" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
+                        <span class="cat small" style=${catStyle(COLORS.teal)}><ha-icon icon="mdi:beach"></ha-icon></span>
                         <span class="grow">${t.pauseThis}</span>
                         <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
                       </button>`
@@ -1455,7 +1456,7 @@ class HometablePanel extends LitElement {
     return html`<div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && (this._settings = null)}>
       <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
         <header class="sheet-head">
-          <span class="cat" style=${catStyle("#64748B")}><ha-icon icon="mdi:cog-outline"></ha-icon></span>
+          <span class="cat" style=${catStyle(COLORS.gray)}><ha-icon icon="mdi:cog-outline"></ha-icon></span>
           <h2 id="settings-title">${t.settings}</h2>
           <button class="icon-btn" aria-label=${t.close} @click=${() => (this._settings = null)}>
             <ha-icon icon="mdi:close"></ha-icon>
@@ -2062,6 +2063,8 @@ class HometablePanel extends LitElement {
         margin-top: -5px;
         border-radius: 5px;
         background: var(--c);
+        /* Same soft glow as the badges, so blocks lift off the grey track. */
+        box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--c) 65%, transparent);
       }
       .bar.cont-l {
         border-top-left-radius: 0;
@@ -2072,6 +2075,7 @@ class HometablePanel extends LitElement {
         border-bottom-right-radius: 0;
       }
       .bar.band {
+        box-shadow: none;
         background: repeating-linear-gradient(
           90deg,
           color-mix(in srgb, var(--c) 60%, var(--tp-track)) 0 2px,
@@ -2086,8 +2090,17 @@ class HometablePanel extends LitElement {
         margin: -7px 0 0 -7px;
         border-radius: 50%;
         background: var(--c);
-        box-shadow: 0 0 0 3px var(--tp-surface);
+        box-shadow:
+          0 0 0 3px var(--tp-surface),
+          0 3px 8px -1px color-mix(in srgb, var(--c) 70%, transparent);
         z-index: 1;
+      }
+      :host([dark]) .bar,
+      :host([dark]) .bar.band {
+        box-shadow: none;
+      }
+      :host([dark]) .pt:not(.small) {
+        box-shadow: 0 0 0 3px var(--tp-surface);
       }
       .pt.small {
         width: 8px;
@@ -2202,7 +2215,7 @@ class HometablePanel extends LitElement {
         z-index: 1;
       }
       .wspan {
-        background: color-mix(in srgb, var(--c) 20%, var(--tp-surface));
+        background: color-mix(in srgb, var(--c) 24%, var(--tp-surface));
         border-left: 3px solid var(--c);
         border-radius: 4px;
         color: var(--tp-text);
@@ -2218,7 +2231,7 @@ class HometablePanel extends LitElement {
         border-bottom-right-radius: 0;
       }
       .wdot {
-        background: color-mix(in srgb, var(--c) 14%, var(--tp-surface));
+        background: color-mix(in srgb, var(--c) 18%, var(--tp-surface));
         border-left: 3px solid var(--c);
         border-radius: 4px;
         color: var(--tp-text);
@@ -2372,11 +2385,11 @@ class HometablePanel extends LitElement {
         pointer-events: auto;
       }
       .runmark.ok {
-        background: #2aa733;
+        background: var(--tp-on);
       }
       .runmark.miss {
         background: var(--tp-surface);
-        box-shadow: inset 0 0 0 2px #d93f0b;
+        box-shadow: inset 0 0 0 2px #d9483b;
       }
       .runmark.static {
         position: static;
@@ -2411,11 +2424,11 @@ class HometablePanel extends LitElement {
         );
       }
       .badge.paused {
-        background: color-mix(in srgb, #0e9f8e 16%, transparent);
-        color: #0b7a6d;
+        background: color-mix(in srgb, #00a685 16%, transparent);
+        color: #076450;
       }
       :host([dark]) .badge.paused {
-        color: #5fd6c6;
+        color: #81e0c3;
       }
       .sub2 {
         display: block;
@@ -2451,7 +2464,7 @@ class HometablePanel extends LitElement {
         text-align: left;
         color: inherit;
         cursor: pointer;
-        background: color-mix(in srgb, #0e9f8e 12%, var(--tp-surface));
+        background: color-mix(in srgb, #00a685 12%, var(--tp-surface));
       }
       .note.offer .actions {
         display: flex;
@@ -2474,7 +2487,7 @@ class HometablePanel extends LitElement {
         margin: 16px 0 0;
         padding: 12px 14px;
         border-radius: 12px;
-        background: color-mix(in srgb, #f0a913 16%, var(--tp-surface));
+        background: color-mix(in srgb, #f8cc2f 20%, var(--tp-surface));
         font-size: 14px;
       }
 

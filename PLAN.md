@@ -373,3 +373,11 @@ v0.5.0
 - **Mindre review-fund, også rettet:** for mange pauser afvises (de smides ikke væk); utilgængelige automationer ved pausens slut håndteres; mål, der ikke er automationer, afvises; kortets dobbelte løkke er fjernet; skabeloner og lysstyrke 0 håndteres i konverteringen; ferie-banneret bruger HA's tidszone; editorens konflikttjek springer pauserede automationer over.
 - **Åbent:** pause-arkets standarddatoer bruger browserens tidszone; editorens konflikttjek ser ikke på trin; Scheduler `end_conditions` konverteres ikke; ferietilstand kan ikke fravælges for enkelte automationer.
 - Testet mod HA 2026.2 og 2026.10 (Python 3.14).
+
+## v0.5.1: farver og ikon (15. dec. 2026)
+
+- **Én palette** (`COLORS` i `format.js`): kategorierne ligger jævnt fordelt rundt i farvehjulet med samme lysstyrke og mætning (valgt i OKLCH), så de står klart uden at skrige. Lys er solgul (#F8CC2F), knapper og valg er indigoblå (#4061DB). Ikoner i cirklerne er hvide med mindst 3:1, undtagen på gul, hvor de får en dyb gul nuance.
+- **Løft:** badges, prikker og blokke har en blød skygge i deres egen farve i lys tilstand. I mørk tilstand er den slået fra.
+- **Baggrund:** lys gråhvid (#F4F6F8) med neutrale grå spor.
+- **Ikon:** det polerede hus (hus-omrids med to spor og nu-markør) på indigoblå. Sidemenuen bruger `mdi:home-clock-outline`. Alternativerne ligger i `docs/brand/alternatives`, og `docs/brand/render.py` laver PNG'erne.
+- Prøvet og fravalgt undervejs: egen identitet med ny skrift ("køreplan"), afdæmpede støvede farver og døgnur-ikon.

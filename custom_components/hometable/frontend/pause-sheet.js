@@ -3,7 +3,7 @@
 
 import { LitElement, html, css, nothing } from "./lit.js";
 import { tokens, sheet } from "./styles.js";
-import { catStyle } from "./format.js";
+import { COLORS, catStyle } from "./format.js";
 
 const DAY_PRESETS = [1, 2, 3, 7, 14];
 
@@ -141,7 +141,7 @@ export class HometablePause extends LitElement {
       <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this._close()}>
         <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="pause-title" tabindex="-1">
           <header class="sheet-head">
-            <span class="cat" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
+            <span class="cat" style=${catStyle(COLORS.teal)}><ha-icon icon="mdi:beach"></ha-icon></span>
             <h2 id="pause-title">${this.item ? t.pauseOne(this.item.name) : t.pauseTitle}</h2>
             <button class="icon-btn" aria-label=${t.close} @click=${() => this._close()}>
               <ha-icon icon="mdi:close"></ha-icon>
