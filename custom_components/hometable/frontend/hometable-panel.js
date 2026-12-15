@@ -370,6 +370,14 @@ class HometablePanel extends LitElement {
     this._editor = { model: structuredClone(model), date: isoDate(date), active, fingerprint };
   }
 
+  /** Open the editor with an unsaved copy: no id, so saving creates a new schedule. */
+  _duplicate(item) {
+    const { id: _id, ...model } = structuredClone(item.model);
+    delete model.overnight;
+    model.name = this._t.copyName(item.model.name);
+    this._openEditor({ model });
+  }
+
   _rulerClick(ev, date) {
     const rect = ev.currentTarget.getBoundingClientRect();
     const minute = ((ev.clientX - rect.left) / rect.width) * DAY_MIN;
@@ -1023,6 +1031,11 @@ class HometablePanel extends LitElement {
             ${item.edit_url
               ? html`<button class="btn" @click=${() => this._navigate(item.edit_url)}>
                   <ha-icon icon="mdi:open-in-new"></ha-icon>${t.openInHa}
+                </button>`
+              : nothing}
+            ${item.model
+              ? html`<button class="btn" @click=${() => this._duplicate(item)}>
+                  <ha-icon icon="mdi:content-copy"></ha-icon>${t.duplicate}
                 </button>`
               : nothing}
             ${item.model
