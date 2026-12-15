@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import voluptuous as vol
@@ -12,7 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
-from .const import MAX_DAYS
+from .const import MAX_DAYS, MAX_YEARS_AWAY
 from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
@@ -39,10 +40,18 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_apply_end)
 
 
+def _near_today(value: Any) -> date:
+    """A date within ten years of today, so date arithmetic can't overflow."""
+    day = cv.date(value)
+    if abs((day - dt_util.now().date()).days) > MAX_YEARS_AWAY * 366:
+        raise vol.Invalid("start date is too far from today")
+    return day
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "hometable/overview",
-        vol.Optional("start"): cv.date,
+        vol.Optional("start"): _near_today,
         vol.Optional("days", default=7): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_DAYS)),
     }
 )

@@ -330,3 +330,15 @@ def test_end_with_other_conditions_is_not_managed():
         "state": "0",
     }
     assert from_automation(config) is None
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", float("nan"), float("inf")])
+def test_non_finite_numbers_are_rejected(bad):
+    temp = copy.deepcopy(NIGHT)
+    temp["targets"][0]["start"]["temperature"] = bad
+    with pytest.raises(vol.Invalid):
+        validate_model(temp)
+    cond = copy.deepcopy(NIGHT)
+    cond["conditions"][0]["value"] = bad
+    with pytest.raises(vol.Invalid):
+        validate_model(cond)
