@@ -9,7 +9,7 @@ VERSION: Final = "0.5.0"
 
 PANEL_URL_PATH: Final = "hometable"
 PANEL_COMPONENT_NAME: Final = "hometable-panel"
-PANEL_ICON: Final = "mdi:calendar-clock"
+PANEL_ICON: Final = "mdi:clock-time-eight-outline"
 PANEL_TITLE: Final = "Hometable"
 STATIC_URL: Final = "/hometable_static"
 
