@@ -19,7 +19,8 @@ from homeassistant.util import dt as dt_util
 from .conflicts import device_entities
 from .occurrences import Resolvers, expand_rules
 from .parser import ALL_DAYS, TimePoint, TimeRule, describe_condition
-from .schedule_model import DOMAIN_ACTIONS
+from .const import MAX_STEPS
+from .schedule_model import DOMAIN_ACTIONS, FALLBACK_SUN_MINUTES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -333,22 +334,32 @@ def convert(schedule: dict[str, Any]) -> dict[str, Any]:
             "conditions": _conditions(slot, problems),
             "targets": [{"entity_id": e, "start": a, "end": {"type": "none"}} for e, a in actions.items()],
         }
-    elif len(slots) == 2 and _two_slot_day(slots):
-        # A day split in two: the shorter slot is the schedule, the longer one the default.
-        inside, outside = sorted(slots, key=_slot_length)
-        if (inside.get("conditions") or []) != (outside.get("conditions") or []):
+    elif (cycle := _day_cycle(slots)) is not None:
+        # A day split in slots: the longest becomes the default, the slot after it
+        # the start, and the ones in between steps.
+        longest = max(range(len(cycle)), key=lambda i: _slot_length(cycle[i]))
+        ordered = cycle[longest + 1 :] + cycle[: longest + 1]
+        *during_slots, outside = ordered
+        if any((slot.get("conditions") or []) != (outside.get("conditions") or []) for slot in during_slots):
             problems.append({"code": "different_conditions"})
-        start = _point(inside.get("start"), problems)
-        end = _point(inside.get("stop"), problems)
-        during = _actions(inside, problems)
-        after = _actions(outside, problems)
+        first = during_slots[0]
+        start = _point(first.get("start"), problems)
+        end = _point(outside.get("start"), problems)
+        phases = [_actions(slot, problems) for slot in ordered]
+        entities: list[str] = []
+        for phase in phases:
+            entities.extend(e for e in phase if e not in entities)
         model = {
             "start": start,
             "end": end,
-            "conditions": _conditions(inside, problems),
+            "conditions": _conditions(first, problems),
             "targets": [
-                {"entity_id": e, "start": during.get(e, {"type": "none"}), "end": after.get(e, {"type": "none"})}
-                for e in [*during, *(e for e in after if e not in during)]
+                {"entity_id": e, "start": phases[0].get(e, {"type": "none"}), "end": phases[-1].get(e, {"type": "none"})}
+                for e in entities
+            ],
+            "steps": [
+                {"at": _point(slot.get("start"), problems), "actions": phase}
+                for slot, phase in zip(during_slots[1:], phases[1:-1], strict=True)
             ],
         }
     else:
@@ -368,18 +379,41 @@ def convert(schedule: dict[str, Any]) -> dict[str, Any]:
     return {"model": model, "problems": problems}
 
 
-def _two_slot_day(slots: list[dict[str, Any]]) -> bool:
-    a, b = (_span(s) for s in slots)
-    return a is not None and b is not None and a[1] == b[0] and b[1] == a[0]
+def _day_cycle(slots: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The slots in time order if they cover the day end to end, else None.
+
+    Each slot must stop where the next starts, the last one wrapping to the
+    first. Sun times can only be ordered with two slots.
+    """
+    if not 2 <= len(slots) <= MAX_STEPS + 2 or any(_span(slot) is None for slot in slots):
+        return None
+    fixed = all(
+        (p := parse_point(slot.get("start"))) is not None and p.kind == "fixed" for slot in slots
+    )
+    if not fixed and len(slots) != 2:
+        return None
+    ordered = (
+        sorted(slots, key=lambda slot: parse_point(slot["start"]).at) if fixed else list(slots)
+    )
+    for current, following in zip(ordered, ordered[1:] + ordered[:1], strict=True):
+        if parse_point(current["stop"]) != parse_point(following["start"]):
+            return None
+    return ordered
 
 
 def _slot_length(slot: dict[str, Any]) -> int:
+    """Rough length of a slot in minutes (sun times at their usual hour)."""
     start, stop = parse_point(slot.get("start")), parse_point(slot.get("stop"))
-    if not start or not stop or start.kind != "fixed" or stop.kind != "fixed":
+    if not start or not stop:
         return 0
-    a = start.at.hour * 60 + start.at.minute
-    b = stop.at.hour * 60 + stop.at.minute
-    return (b - a) % (24 * 60)
+
+    def minutes(point: TimePoint) -> int:
+        if point.kind == "fixed":
+            return point.at.hour * 60 + point.at.minute
+        base = FALLBACK_SUN_MINUTES[point.event]
+        return base + int(point.offset.total_seconds() // 60)
+
+    return (minutes(stop) - minutes(start)) % (24 * 60)
 
 
 def find_schedule(hass: HomeAssistant, entity_id: str) -> dict[str, Any] | None:

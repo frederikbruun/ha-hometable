@@ -44,7 +44,8 @@ const da = {
     no_end_action: "Ved slut sker der ingenting, ligesom i Scheduler. Vælg en standardtilstand, hvis enhederne skal slukkes.",
     dates: "Tidsplanen har en start- eller slutdato, som Hometable ikke understøtter endnu.",
     repeat: "Tidsplanen kører kun én gang eller sætter sig på pause bagefter, og det understøtter Hometable ikke.",
-    slots: (p) => `Tidsplanen har ${p.value} tidsrum. Hometable kan indtil videre kun overtage ét tidsrum eller en dag delt i to.`,
+    slots: (p) =>
+      `Tidsplanens ${p.value} tidsrum følger ikke lige efter hinanden døgnet rundt, så de kan ikke blive til start, trin og slut.`,
     action: (p) => `Handlingen ${p.value}${p.entity_id ? ` på ${p.entity_id}` : ""} kan ikke oversættes.`,
     domain: (p) => `${p.value} er en enhedstype, Hometable ikke kan styre.`,
     condition: (p) => `En betingelse på ${p.value} kan ikke oversættes.`,
@@ -221,7 +222,8 @@ const en = {
     no_end_action: "Nothing happens at the end, as in Scheduler. Choose a default state if the devices should turn off.",
     dates: "The schedule has a start or end date, which Hometable doesn't support yet.",
     repeat: "The schedule runs only once or pauses itself afterwards, which Hometable doesn't support.",
-    slots: (p) => `The schedule has ${p.value} time slots. For now Hometable can take over one slot or a day split in two.`,
+    slots: (p) =>
+      `The schedule's ${p.value} time slots don't follow each other around the clock, so they can't become a start, steps and an end.`,
     action: (p) => `The action ${p.value}${p.entity_id ? ` on ${p.entity_id}` : ""} can't be translated.`,
     domain: (p) => `${p.value} is a device type Hometable can't control.`,
     condition: (p) => `A condition on ${p.value} can't be translated.`,
