@@ -82,6 +82,8 @@ class HometablePanel extends LitElement {
     _convertProblems: { state: true },
     _offerDisable: { state: true },
     _pauseSheet: { state: true },
+    _settings: { state: true },
+    _runs: { state: true },
   };
 
   constructor() {
@@ -117,7 +119,9 @@ class HometablePanel extends LitElement {
     document.addEventListener("visibilitychange", this._onVisible);
     this._onKey = (ev) => {
       if (ev.key !== "Escape") return;
-      if (this._pauseSheet) {
+      if (this._settings) {
+        this._settings = null;
+      } else if (this._pauseSheet) {
         this._pauseSheet = null;
       } else if (this._editor) {
         const editor = this.renderRoot.querySelector("hometable-editor");
@@ -177,6 +181,91 @@ class HometablePanel extends LitElement {
   updated(changed) {
     this._moveFocus(changed);
     this._scrollWeek();
+    if ((changed.has("_data") || changed.has("_selected")) && this._data) this._fetchRuns();
+  }
+
+  // ---------------------------------------------------- planned vs actual
+
+  /**
+   * The moment a wall-clock time happens on a date in Home Assistant's time
+   * zone. Minutes are clock minutes, so on summer-time days 07:00 is still 07:00.
+   */
+  _zonedTime(dateIso, minute = 0) {
+    const zone = this.hass.config.time_zone;
+    const [y, m, d] = dateIso.split("-").map(Number);
+    const wanted = Date.UTC(y, m - 1, d, Math.floor(minute / 60), minute % 60);
+    let utc = wanted;
+    for (let i = 0; i < 3; i++) {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-US", {
+          timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit",
+        }).formatToParts(new Date(utc)).map((p) => [p.type, p.value])
+      );
+      const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+      utc += wanted - shown;
+    }
+    return new Date(utc);
+  }
+
+  /**
+   * When each automation actually ran on the shown day, from the logbook. Only
+   * for today and earlier days, and only for the day view.
+   */
+  async _fetchRuns() {
+    const dateIso = isoDate(this._selected);
+    const todayIso = isoDate(this._now);
+    if (dateIso > todayIso || this._runs?.date === dateIso && this._runs.fetched > Date.now() - 60000) return;
+    const entityIds = (this._data.items || [])
+      .filter((item) => item.kind === "automation" && item.occurrences.some((o) => o.date === dateIso))
+      .map((item) => item.entity_id);
+    if (!entityIds.length) return;
+    const start = this._zonedTime(dateIso, 0);
+    const end = new Date(Math.min(this._zonedTime(dateIso, 24 * 60).getTime() + 3600000, Date.now()));
+    try {
+      const entries = await this.hass.callWS({
+        type: "logbook/get_events",
+        start_time: start.toISOString(),
+        end_time: end.toISOString(),
+        entity_ids: entityIds,
+      });
+      const byEntity = {};
+      for (const entry of entries) {
+        if (!entry.entity_id || !String(entry.message || "").startsWith("triggered")) continue;
+        (byEntity[entry.entity_id] ||= []).push(entry.when * 1000);
+      }
+      this._runs = { date: dateIso, start: start.getTime(), byEntity, fetched: Date.now() };
+    } catch (_err) {
+      // Without the logbook (recorder off) the timeline simply shows no runs.
+      this._runs = { date: dateIso, start: start.getTime(), byEntity: {}, fetched: Date.now(), unavailable: true };
+    }
+  }
+
+  /** For a planned minute on the shown day: the run time, false if it did not run, or null (future/unknown). */
+  _runAt(item, minute) {
+    const runs = this._runs;
+    if (!runs || runs.unavailable || runs.date !== isoDate(this._selected) || item.kind !== "automation") return null;
+    // Switched off or paused: not running is expected, so nothing to report.
+    if (!this._enabled(item) || item.paused_until) return null;
+    const planned = this._zonedTime(runs.date, minute).getTime();
+    if (planned > Date.now() - 60000) return null;
+    const hits = runs.byEntity[item.entity_id] || [];
+    const hit = hits.find((when) => Math.abs(when - planned) <= 3 * 60000);
+    return hit ?? false;
+  }
+
+  /** The planned moments of the shown day with what happened, for the detail sheet. */
+  _plannedMoments(item) {
+    const dateIso = isoDate(this._selected);
+    const moments = [];
+    for (const o of item.occurrences) {
+      if (o.date !== dateIso || o.kind === "band" || o.kind === "pattern") continue;
+      if (!o.continued) moments.push({ minute: o.start_min, kind: o.kind === "step" ? "step" : o.end_min != null ? "start" : "point" });
+      if (o.end_min != null && o.kind !== "step" && !o.continues) moments.push({ minute: o.end_min, kind: "end" });
+    }
+    return moments
+      .sort((a, b) => a.minute - b.minute)
+      .map((m) => ({ ...m, run: this._runAt(item, m.minute) }));
   }
 
   async _moveFocus(changed) {
@@ -609,6 +698,7 @@ class HometablePanel extends LitElement {
             }}
           ></hometable-pause>`
         : nothing}
+      ${this._settings ? this._renderSettings() : nothing}
       ${this._toast ? html`<div class="toast" role="status">${this._toast}</div>` : nothing}
     `;
   }
@@ -683,6 +773,9 @@ class HometablePanel extends LitElement {
           </button>
           <button class="btn pausebtn" aria-label=${t.pauseTitle} title=${t.pauseTitle} @click=${() => (this._pauseSheet = {})}>
             <ha-icon icon="mdi:beach"></ha-icon><span class="pauselabel">${t.pauseTitle}</span>
+          </button>
+          <button class="icon-btn settingsbtn" aria-label=${t.settings} title=${t.settings} @click=${() => this._openSettings()}>
+            <ha-icon icon="mdi:cog-outline"></ha-icon>
           </button>
           <select aria-label=${t.allAreas} .value=${this._area} @change=${(ev) => (this._area = ev.target.value)}>
             <option value="">${t.allAreas}</option>
@@ -868,10 +961,53 @@ class HometablePanel extends LitElement {
     `;
   }
 
+  /** HH:MM of a moment in Home Assistant's time zone. */
+  _clockOf(ms) {
+    return new Date(ms).toLocaleTimeString("en-GB", {
+      timeZone: this.hass.config.time_zone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+  }
+
+  _renderRuns(item) {
+    if (item.kind !== "automation" || !this._runs || this._runs.date !== isoDate(this._selected)) return nothing;
+    const t = this._t;
+    const moments = this._plannedMoments(item).filter((m) => m.run !== null);
+    if (!moments.length) return nothing;
+    return html`<h4 class="section-title">${t.plannedActual}<span class="hint">${item.managed ? t.plannedActualManagedHint : t.plannedActualHint}</span></h4>
+      <div class="card rows">
+        ${moments.map(
+          (m) => html`<div class="rowline">
+            <span class="runmark static ${m.run === false ? "miss" : "ok"}"></span>
+            <span class="grow tnum">${t.plannedAt(minutesToHHMM(m.minute))}${m.kind === "end" ? ` · ${t.phaseEnd}` : m.kind === "step" ? ` · ${t.phaseStep}` : ""}</span>
+            <span class="val tnum">${m.run === false ? t.didNotRun : t.ranAt(this._clockOf(m.run))}</span>
+          </div>`
+        )}
+        ${item.id
+          ? html`<button class="rowline clickable pauserow traceslink" @click=${() => this._navigate(`/config/automation/trace/${encodeURIComponent(item.id)}`)}>
+              <ha-icon icon="mdi:timeline-text-outline"></ha-icon>
+              <span class="grow">${t.openTraces}</span>
+              <ha-icon class="chev" icon="mdi:open-in-new"></ha-icon>
+            </button>`
+          : nothing}
+      </div>`;
+  }
+
+  _runMark(item, minute) {
+    const run = this._runAt(item, minute);
+    if (run === null) return nothing;
+    const t = this._t;
+    const label = run === false ? t.didNotRun : t.ranAt(this._clockOf(run));
+    return html`<span class="runmark ${run === false ? "miss" : "ok"}" style="left:${pct(minute)}" title=${label}></span>`;
+  }
+
   _renderOcc(item, o) {
     if (o.kind === "step") {
-      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>`;
+      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>${this._runMark(item, o.start_min)}`;
     }
+    const marks = o.paused ? nothing : html`${!o.continued && o.kind !== "band" && o.kind !== "pattern" ? this._runMark(item, o.start_min) : nothing}${o.end_min != null && !o.continues && o.kind !== "band" ? this._runMark(item, o.end_min) : nothing}`;
     if (o.end_min !== null && o.end_min !== undefined) {
       const width = ((o.end_min - o.start_min) / DAY_MIN) * 100;
       const cls = [
@@ -882,11 +1018,12 @@ class HometablePanel extends LitElement {
         o.paused ? "paused" : "",
       ].join(" ");
       const label = o.kind === "band" ? this._summary(item) : `${o.start}–${o.end}`;
-      return html`<div class=${cls} style="left:${pct(o.start_min)};width:${width}%" title=${label}></div>`;
+      return html`<div class=${cls} style="left:${pct(o.start_min)};width:${width}%" title=${label}></div>${marks}`;
     }
     return html`<div class="pt ${o.kind === "pattern" ? "small" : ""} ${o.paused ? "paused" : ""}" style="left:${pct(o.start_min)}" title=${o.start}>
-      <span class="pt-time tnum">${o.start}</span>
-    </div>`;
+        <span class="pt-time tnum">${o.start}</span>
+      </div>
+      ${marks}`;
   }
 
   // ------------------------------------------------------------ week view
@@ -1191,6 +1328,7 @@ class HometablePanel extends LitElement {
                     </div>
                   </div>`
               : nothing}
+            ${this._renderRuns(item)}
             ${item.conflicts?.length
               ? html`<h4 class="section-title">
                     ${t.conflicts}<span class="hint">${t.conflictHint}</span>
@@ -1244,7 +1382,7 @@ class HometablePanel extends LitElement {
                         <button class="btn" @click=${() => this._resume(item)}>${t.resumeNow}</button>
                       </div>`
                     : item.timed
-                    ? html`<button class="rowline clickable pauserow" @click=${() => (this._pauseSheet = { item })}>
+                    ? html`<button class="rowline clickable pauserow pauseopen" @click=${() => (this._pauseSheet = { item })}>
                         <span class="cat small" style=${catStyle("#0E9F8E")}><ha-icon icon="mdi:beach"></ha-icon></span>
                         <span class="grow">${t.pauseThis}</span>
                         <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
@@ -1296,6 +1434,52 @@ class HometablePanel extends LitElement {
     `;
   }
 
+  async _openSettings() {
+    try {
+      this._settings = await this.hass.callWS({ type: "hometable/settings" });
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
+  async _setCardDetails(value) {
+    try {
+      this._settings = await this.hass.callWS({ type: "hometable/settings/set", card_details: value });
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
+  _renderSettings() {
+    const t = this._t;
+    return html`<div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && (this._settings = null)}>
+      <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+        <header class="sheet-head">
+          <span class="cat" style=${catStyle("#64748B")}><ha-icon icon="mdi:cog-outline"></ha-icon></span>
+          <h2 id="settings-title">${t.settings}</h2>
+          <button class="icon-btn" aria-label=${t.close} @click=${() => (this._settings = null)}>
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>
+        </header>
+        <div class="sheet-body">
+          <h4 class="section-title">${t.cardTitle}<span class="hint">${t.cardHint}</span></h4>
+          <div class="card rows">
+            <div class="rowline">
+              <span class="grow">${t.cardDetails}<span class="sub2">${t.cardDetailsHint}</span></span>
+              <button
+                class="switch"
+                role="switch"
+                aria-checked=${Boolean(this._settings.card_details)}
+                aria-label=${t.cardDetails}
+                @click=${() => this._setCardDetails(!this._settings.card_details)}
+              ></button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>`;
+  }
+
   _pausedText(item) {
     const t = this._t;
     if (item.paused_until === "indefinite") return t.pausedIndefinite;
@@ -1324,7 +1508,7 @@ class HometablePanel extends LitElement {
   _vacationBanner() {
     const pauses = this._data?.pauses || [];
     const t = this._t;
-    const dayStart = new Date(`${isoDate(this._selected)}T12:00:00`);
+    const dayStart = this._zonedTime(isoDate(this._selected), 12 * 60);
     const hit = pauses.find(
       (p) => p.targets === "all" && new Date(p.start) <= dayStart && (!p.end || new Date(p.end) > dayStart)
     );
@@ -2177,6 +2361,28 @@ class HometablePanel extends LitElement {
         padding: 14px 16px;
         box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
       }
+      .runmark {
+        position: absolute;
+        top: calc(50% + 9px);
+        width: 8px;
+        height: 8px;
+        margin-left: -4px;
+        border-radius: 50%;
+        z-index: 2;
+        pointer-events: auto;
+      }
+      .runmark.ok {
+        background: #2aa733;
+      }
+      .runmark.miss {
+        background: var(--tp-surface);
+        box-shadow: inset 0 0 0 2px #d93f0b;
+      }
+      .runmark.static {
+        position: static;
+        flex: none;
+        margin: 0 4px;
+      }
       .stepmark {
         position: absolute;
         top: 50%;
@@ -2210,6 +2416,15 @@ class HometablePanel extends LitElement {
       }
       :host([dark]) .badge.paused {
         color: #5fd6c6;
+      }
+      .sub2 {
+        display: block;
+        margin-top: 2px;
+        font-size: 13px;
+        color: var(--tp-muted);
+      }
+      .settingsbtn {
+        color: var(--tp-muted);
       }
       .pausebtn {
         display: inline-flex;

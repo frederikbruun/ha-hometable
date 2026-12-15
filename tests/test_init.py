@@ -2,9 +2,9 @@
 
 import copy
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hometable.const import DOMAIN
@@ -592,3 +592,76 @@ async def test_step_markers_in_overview(hass: HomeAssistant, hass_ws_client) -> 
     assert item["model"]["steps"][0]["at"] == {"type": "time", "time": "08:00"}
     steps = [o for o in item["occurrences"] if o["kind"] == "step"]
     assert [(o["start"], o["step"]) for o in steps] == [("08:00", 0)]
+
+
+async def test_card_for_users_without_admin(
+    hass: HomeAssistant, hass_ws_client, hass_read_only_access_token
+) -> None:
+    await _setup(hass)
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    await reader.send_json({"id": 1, "type": "hometable/card"})
+    card = (await reader.receive_json())["result"]
+    assert card["details"] is False
+    assert card["items"] and all({"key", "name", "spans", "domain"} <= set(i) for i in card["items"])
+    assert card["events"] and all("does" not in e for e in card["events"])
+    assert {e["phase"] for e in card["events"]} <= {"start", "end", "point", "step"}
+    # Nothing about configs or conditions goes to the card.
+    assert "model" not in str(card) and "conditions" not in str(card)
+
+    # Only an admin may change what the card shows.
+    await reader.send_json({"id": 2, "type": "hometable/settings/set", "card_details": True})
+    assert (await reader.receive_json())["error"]["code"] == "unauthorized"
+    admin = await hass_ws_client(hass)
+    await admin.send_json({"id": 1, "type": "hometable/settings/set", "card_details": True})
+    assert (await admin.receive_json())["result"] == {"card_details": True}
+    await admin.send_json({"id": 2, "type": "hometable/settings"})
+    assert (await admin.receive_json())["result"] == {"card_details": True}
+
+    await reader.send_json({"id": 3, "type": "hometable/card"})
+    card = (await reader.receive_json())["result"]
+    assert card["details"] is True
+    managed = [e for e in card["events"] if e["key"].startswith("automation.") and e.get("does")]
+    assert managed and all("entity_id" in d or "action" in d for e in managed for d in e["does"])
+
+
+async def test_card_filters_by_key(hass: HomeAssistant, hass_ws_client) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    keys = [i["key"] for i in (await client.receive_json())["result"]["items"]]
+    await client.send_json({"id": 2, "type": "hometable/card", "keys": keys[:1]})
+    assert [i["key"] for i in (await client.receive_json())["result"]["items"]] == keys[:1]
+
+
+async def test_card_script_loads_for_everyone(hass: HomeAssistant) -> None:
+    from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+
+    await _setup(hass)
+    urls = hass.data[DATA_EXTRA_MODULE_URL].urls if hasattr(hass.data[DATA_EXTRA_MODULE_URL], "urls") else hass.data[DATA_EXTRA_MODULE_URL]
+    assert any("hometable-card.js" in url for url in urls)
+
+
+async def test_card_shows_overnight_schedules_as_running(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
+    """Regression: at 03:00 a 22:00-07:00 schedule was missing from "running now"."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-15T03:00:00+01:00")
+    assert await async_setup_component(hass, "homeassistant", {})
+    model = validate_model(
+        {
+            "name": "Natlys",
+            "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "start": {"type": "time", "time": "22:00"},
+            "end": {"type": "time", "time": "07:00"},
+            "targets": [{"entity_id": "light.gang", "start": {"type": "on", "brightness": 5}, "end": {"type": "off"}}],
+        }
+    )
+    assert await async_setup_component(hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    card = (await client.receive_json())["result"]
+    assert [(e["name"], e["until"]) for e in card["running"]] == [("Natlys", "2026-12-15T07:00:00+01:00")]
+    tonight = next(e for e in card["events"] if e["phase"] == "start")
+    assert tonight["at"] == "2026-12-15T22:00:00+01:00" and tonight["until"] == "2026-12-16T07:00:00+01:00"

@@ -6,16 +6,14 @@ from datetime import date, timedelta
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.components import websocket_api
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.util import dt as dt_util
 
+from .card import OPTION_CARD_DETAILS, build_card, card_details_allowed
 from .const import DOMAIN, MAX_DAYS, MAX_YEARS_AWAY
-from .pause import ALL, MAX_DAYS_AHEAD, day_start
-from .scheduler_import import convert, find_schedule
 from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
@@ -25,17 +23,19 @@ from .overview import (
     is_active_now,
     sun_minutes_year,
 )
+from .pause import ALL, MAX_DAYS_AHEAD, MAX_PAUSES, TooManyPauses, day_start
 from .schedule_model import (
     end_service_calls,
     from_automation,
     new_id,
-    step_shifts_over_year,
-    steps_in_order,
     overnight_over_year,
     points_stay_within_day,
+    step_shifts_over_year,
+    steps_in_order,
     to_automation,
     validate_model,
 )
+from .scheduler_import import convert, find_schedule
 
 
 @callback
@@ -51,6 +51,9 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_pause_set)
     websocket_api.async_register_command(hass, ws_pause_delete)
     websocket_api.async_register_command(hass, ws_pause_release)
+    websocket_api.async_register_command(hass, ws_card)
+    websocket_api.async_register_command(hass, ws_settings)
+    websocket_api.async_register_command(hass, ws_settings_set)
 
 
 def _near_today(value: Any) -> date:
@@ -159,7 +162,9 @@ def ws_pause_list(
     {
         vol.Required("type"): "hometable/pause/set",
         vol.Optional("pause_id"): vol.All(str, vol.Length(min=1, max=40)),
-        vol.Required("targets"): vol.Any(ALL, vol.All([cv.entity_id], vol.Length(min=1, max=500))),
+        vol.Required("targets"): vol.Any(
+            ALL, vol.All([vol.All(cv.entity_id, vol.Match(r"^automation\."))], vol.Length(min=1, max=500))
+        ),
         # Either a number of days from now, or a range of whole days.
         vol.Exclusive("days", "when"): vol.All(vol.Coerce(int), vol.Range(min=1, max=365)),
         vol.Exclusive("start_date", "when"): cv.date,
@@ -187,9 +192,13 @@ async def ws_pause_set(
     else:
         connection.send_error(msg["id"], "invalid_dates", "Give days, or a start and end date.")
         return
-    pause = await _pauses(hass).async_set(
-        msg["targets"], start, end, msg["reason"], msg["reset"], msg.get("pause_id")
-    )
+    try:
+        pause = await _pauses(hass).async_set(
+            msg["targets"], start, end, msg["reason"], msg["reset"], msg.get("pause_id")
+        )
+    except TooManyPauses:
+        connection.send_error(msg["id"], "too_many", f"Remove a pause first (at most {MAX_PAUSES}).")
+        return
     connection.send_result(msg["id"], pause)
 
 
@@ -216,6 +225,50 @@ async def ws_pause_release(
     """Resume one automation now, leaving the rest of its pause as it is."""
     await _pauses(hass).async_release(msg["entity_id"])
     connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hometable/card",
+        vol.Optional("areas"): vol.All([str], vol.Length(max=50)),
+        vol.Optional("keys"): vol.All([str], vol.Length(max=200)),
+    }
+)
+@callback
+def ws_card(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Today and tomorrow for the dashboard card. Any logged-in user may ask."""
+    connection.send_result(msg["id"], build_card(hass, msg.get("areas"), msg.get("keys")))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "hometable/settings"})
+@websocket_api.require_admin
+@callback
+def ws_settings(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    connection.send_result(msg["id"], {OPTION_CARD_DETAILS: card_details_allowed(hass)})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hometable/settings/set", vol.Required(OPTION_CARD_DETAILS): bool}
+)
+@websocket_api.require_admin
+@callback
+def ws_settings_set(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Change Hometable's settings (stored in the integration's options)."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries:
+        connection.send_error(msg["id"], "not_found", "Hometable is not set up.")
+        return
+    entry = entries[0]
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, OPTION_CARD_DETAILS: msg[OPTION_CARD_DETAILS]}
+    )
+    connection.send_result(msg["id"], {OPTION_CARD_DETAILS: msg[OPTION_CARD_DETAILS]})
 
 
 def _humanize(err: vol.Invalid) -> str:
