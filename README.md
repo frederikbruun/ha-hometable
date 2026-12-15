@@ -9,22 +9,24 @@
 ## What it does
 
 - **Day view.** Shows one row per automation or schedule helper, grouped by area. Each row has a round icon in the device type's color: lights are amber, climate orange, covers green, plugs magenta and moods purple. The row's thin grey track shows the events in color, and a grey marker shows the current time. Sunrise and sunset come from your location.
-- **Week view.** The whole week as a calendar, so the routine stands out.
+- **Week view.** The whole week as a calendar, so the routine stands out. On a phone it becomes a list per day.
 - **Understands** fixed times, sunrise and sunset with offsets, times from `input_datetime` and timestamp sensors, `time_pattern`, weekdays (on the trigger or as a condition), time windows and schedule helpers (`schedule.*`).
-- **Plain-language details.** Each automation's detail view shows the event, the default state between events, the conditions, the last run and an on/off switch. It also links to Home Assistant's own editor.
+- **Plain-language details.** Each automation's detail view shows what the devices do during the schedule, the default state they return to, the conditions, the last run and an on/off switch. It also links to Home Assistant's own editor.
 - **Reacts to events.** Automations without a fixed time are listed separately.
-- **Homey-style schedule editor.** You pick days, a start and an optional end (clock time or sun ± minutes), and one or more devices. Each device gets one action for the event and one for the default state: brightness, color, cover position, temperature, scenes or scripts. Conditions such as "only if someone is home" are optional. You can also tap the timeline to start a schedule at that time.
+- **Homey-style schedule editor.** You pick days, a start and an optional end (clock time or sun ± minutes), and one or more devices. Each device gets one action for during the schedule and one for the default state: brightness, color, cover position, temperature, scenes or scripts. Conditions such as "only if someone is home" are optional. They decide whether the schedule starts, and you can choose to check them at the end too. You can also tap the timeline to start a schedule at that time.
 - **Danish and English**, following Home Assistant's language. Light and dark theme. Works on phones.
 
 ### How schedules are stored
 
 A schedule you create in Hometable is saved as an **ordinary automation** in `automations.yaml` (id `hometable_…`), through Home Assistant's own config API. It keeps working if you uninstall Hometable, and you can always open it in Home Assistant's editor. Hometable keeps no database of its own.
 
-The Hometable editor only edits schedules it created itself, and only while they keep the shape it wrote. If you change one by hand in Home Assistant's editor, Hometable sends you to Home Assistant's editor instead, so your changes are never overwritten.
+The Hometable editor only edits schedules it created itself, and only while they keep the shape it wrote. If you change one by hand in Home Assistant's editor, Hometable sends you to Home Assistant's editor instead, so your changes are never overwritten. The same goes for a schedule that was changed somewhere else after you opened it.
 
-| Phone | Details | Editor |
-|---|---|---|
-| ![Phone](docs/day-mobile.png) | ![Details](docs/detail-mobile.png) | ![Editor](docs/editor-mobile.png) |
+If you change, switch off or delete a schedule while it is running, its end would never fire, so Hometable offers to set the devices to their default state right away.
+
+| Phone | Week on a phone | Details | Editor |
+|---|---|---|---|
+| ![Phone](docs/day-mobile.png) | ![Week on a phone](docs/week-mobile.png) | ![Details](docs/detail-mobile.png) | ![Editor](docs/editor-mobile.png) |
 
 ## Installation
 
@@ -57,13 +59,15 @@ Hometable is not affiliated with Homey or Athom.
 **Dit hjems køreplan.** Hometable tilføjer et panel i sidemenuen, der viser alle tidsstyrede automationer og planlægger-hjælpere på én 24-timers tidslinje og i en ugeoversigt. Farverne og opbygningen er inspireret af Homeys *Schedules*.
 
 - **Dagvisning:** én række pr. automation med et rundt ikon i enhedstypens farve og en tynd grå tidsbane. Hændelser står i farve, og en grå markør viser, hvad klokken er.
-- **Ugevisning:** hele ugen som en kalender.
+- **Ugevisning:** hele ugen som en kalender. På mobil bliver den til en liste pr. dag.
 - **Forstår** tid, sol med forskydning, `input_datetime`, `time_pattern`, ugedage, tidsvinduer og planlægger-hjælpere.
-- **Detaljer i klart sprog:** Hændelse og Standard, betingelser, sidst kørt og til/fra-knap.
-- **Editor i Homey-stil:** vælg dage, start og slut (klokkeslæt eller sol ± minutter) og enheder. Hver enhed får en handling ved hændelsen og en ved standardtilstanden.
+- **Detaljer i klart sprog:** hvad enhederne gør under tidsplanen, den standardtilstand de vender tilbage til, betingelser, sidst kørt og til/fra-knap.
+- **Editor i Homey-stil:** vælg dage, start og slut (klokkeslæt eller sol ± minutter) og enheder. Hver enhed får en handling under tidsplanen og en til standardtilstanden. Betingelser afgør, om tidsplanen starter, og du kan vælge, at de også skal tjekkes ved slut.
 - Dansk og engelsk efter sproget i Home Assistant. Lyst og mørkt tema, og det virker på mobil.
 
-En tidsplan, du laver i Hometable, gemmes som en **helt almindelig automation** (id `hometable_…`). Den virker derfor også uden integrationen. Hometable retter aldrig i automationer, du selv har skrevet. De åbnes i Home Assistants editor i stedet.
+En tidsplan, du laver i Hometable, gemmes som en **helt almindelig automation** (id `hometable_…`). Den virker derfor også uden integrationen. Hometable retter aldrig i automationer, du selv har skrevet. De åbnes i Home Assistants editor i stedet. Er en tidsplan blevet ændret et andet sted, efter du åbnede den, gemmer Hometable ikke ovenpå.
+
+Ændrer, slukker eller sletter du en tidsplan, mens den kører, ville dens slut aldrig komme. Hometable tilbyder derfor at sætte enhederne til standardtilstanden med det samme.
 
 ### Installation
 
