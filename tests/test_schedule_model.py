@@ -4,7 +4,6 @@ import copy
 
 import pytest
 import voluptuous as vol
-
 from homeassistant.components.automation.config import async_validate_config_item
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
@@ -12,6 +11,7 @@ from homeassistant.setup import async_setup_component
 from custom_components.hometable.schedule_model import (
     from_automation,
     is_overnight,
+    merge_orders,
     model_rule,
     overnight_over_year,
     to_automation,
@@ -221,3 +221,40 @@ def test_equivalent_time_formats_still_match():
     config["triggers"][0]["offset"] = -600  # seconds instead of "-00:10:00"
     config["triggers"][1]["at"] = "23:00"  # without seconds
     assert from_automation(config) is not None
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        [("light.a", "none", "off"), ("light.b", "on", "off")],
+        [("light.a", "on", "none"), ("light.b", "none", "off"), ("light.c", "on", "off")],
+        [("light.c", "none", "off"), ("light.b", "on", "none"), ("light.a", "none", "off")],
+    ],
+    ids=["end-only-first", "mixed", "reverse"],
+)
+def test_roundtrip_keeps_target_order(order):
+    """Regression: a target that does nothing at the start used to break the roundtrip."""
+    raw = {
+        "name": "Rækkefølge",
+        "days": ["mon"],
+        "start": {"type": "time", "time": "07:00"},
+        "end": {"type": "time", "time": "08:00"},
+        "targets": [
+            {"entity_id": e, "start": {"type": s}, "end": {"type": t}} for e, s, t in order
+        ],
+    }
+    model = validate_model(raw)
+    config = to_automation(model, AID)
+    back = from_automation(copy.deepcopy(config))
+    assert back is not None
+    # The order inside the saved automation is exactly what was written. (A target
+    # that only acts in one phase has no fixed place relative to the others, so the
+    # model order may differ, but it always rebuilds the same automation.)
+    back.pop("overnight")
+    assert to_automation(back, AID) == config
+
+
+def test_merge_orders():
+    assert merge_orders(["b"], ["a", "b"]) == ["a", "b"]
+    assert merge_orders(["a", "c"], ["b", "c"]) == ["a", "b", "c"]
+    assert merge_orders([], ["a"]) == ["a"]
