@@ -28,6 +28,11 @@ import "./editor.js";
 
 const HOUR_PX = 26; // week view
 const DAY_MIN = 1440;
+// Drag to create: snap to 5 minutes, at least 15 minutes long, and on touch a
+// long press first so that an ordinary swipe still scrolls.
+const SNAP_MIN = 5;
+const MIN_DRAG_MIN = 15;
+const LONG_PRESS_MS = 350;
 const OFF_COLOR = "#B1B1B9";
 // Below this width the week is shown as a day-by-day list instead of a grid.
 const COMPACT_QUERY = "(max-width: 720px)";
@@ -71,6 +76,7 @@ class HometablePanel extends LitElement {
     _filtersOpen: { state: true },
     _offerReset: { state: true },
     _compact: { state: true },
+    _drag: { state: true },
   };
 
   constructor() {
@@ -354,21 +360,127 @@ class HometablePanel extends LitElement {
     this._showToast(this._t.errNotLoaded);
   }
 
-  _openEditor({ model = null, date = this._selected, minute = null, active = false, fingerprint = null } = {}) {
+  _openEditor({
+    model = null,
+    date = this._selected,
+    minute = null,
+    startMin = null,
+    endMin = null,
+    targets = null,
+    active = false,
+    fingerprint = null,
+  } = {}) {
     if (!model) {
-      const start = minute === null ? 18 * 60 : (Math.round(minute / 15) * 15) % DAY_MIN;
+      const start = startMin ?? (minute === null ? 18 * 60 : (Math.round(minute / 15) * 15) % DAY_MIN);
+      const end = endMin ?? start + 120;
       model = {
         name: "",
         days: [...WEEKDAY_KEYS],
         start: { type: "time", time: minutesToHHMM(start) },
-        end: { type: "time", time: minutesToHHMM((start + 120) % DAY_MIN) },
+        end: { type: "time", time: minutesToHHMM(end % DAY_MIN) },
         conditions: [],
         end_conditions: false,
-        targets: [],
+        targets: targets ? structuredClone(targets) : [],
       };
     }
     this._detailKey = null;
     this._editor = { model: structuredClone(model), date: isoDate(date), active, fingerprint };
+  }
+
+  // ---------------------------------------------------------- drag to create
+
+  /**
+   * Press and drag on a timeline to draw a new block; releasing opens the editor.
+   * With a mouse the drag starts after a few pixels, with touch after a long
+   * press (so swiping still scrolls). Escape cancels.
+   */
+  _dragStart(ev, { axis, date, key, targets = null }) {
+    if ((ev.button ?? 0) !== 0 || this._pendingDrag) return;
+    const el = ev.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const toMinute = (e) => {
+      const ratio = axis === "x" ? (e.clientX - rect.left) / rect.width : (e.clientY - rect.top) / rect.height;
+      return Math.round((Math.min(Math.max(ratio, 0), 1) * DAY_MIN) / SNAP_MIN) * SNAP_MIN;
+    };
+    const touch = ev.pointerType !== "mouse";
+    const state = { origin: toMinute(ev), minute: toMinute(ev), active: false, x: ev.clientX, y: ev.clientY };
+    const dateIso = isoDate(date);
+    const activate = () => {
+      state.active = true;
+      this._drag = { key, date: dateIso, axis, a: state.origin, b: state.minute };
+      try {
+        el.setPointerCapture(ev.pointerId);
+      } catch (_err) {
+        // The pointer may already be gone; the window listeners still work.
+      }
+      if (touch) navigator.vibrate?.(10);
+    };
+    const move = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      if (!state.active) {
+        const moved = Math.hypot(e.clientX - state.x, e.clientY - state.y);
+        if (touch) {
+          if (moved > 10) finish(false); // a swipe: let it scroll
+          return;
+        }
+        if (moved < 6) return;
+        activate();
+      }
+      state.minute = toMinute(e);
+      this._drag = { ...this._drag, b: state.minute };
+    };
+    const stopScroll = (e) => state.active && e.cancelable && e.preventDefault();
+    const stopMenu = (e) => e.preventDefault();
+    const up = (e) => e.pointerId === ev.pointerId && finish(state.active);
+    const cancel = () => finish(false);
+    const escape = (e) => e.key === "Escape" && finish(false);
+    const finish = (create) => {
+      clearTimeout(state.timer);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("touchmove", stopScroll);
+      window.removeEventListener("keydown", escape);
+      el.removeEventListener("contextmenu", stopMenu);
+      this._pendingDrag = false;
+      const wasActive = state.active;
+      this._drag = null;
+      if (wasActive) {
+        // The click that follows a drag must not also open the row or the ruler.
+        this._suppressClick = true;
+        setTimeout(() => (this._suppressClick = false), 0);
+      }
+      if (!create) return;
+      let start = Math.min(state.origin, state.minute);
+      let end = Math.max(state.origin, state.minute);
+      if (end - start < MIN_DRAG_MIN) {
+        end = Math.min(start + MIN_DRAG_MIN, DAY_MIN);
+        start = Math.min(start, end - MIN_DRAG_MIN);
+      }
+      this._openEditor({ date, startMin: start, endMin: end, targets });
+    };
+    this._pendingDrag = true;
+    if (touch) state.timer = setTimeout(activate, LONG_PRESS_MS);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("touchmove", stopScroll, { passive: false });
+    window.addEventListener("keydown", escape);
+    el.addEventListener("contextmenu", stopMenu);
+  }
+
+  /** The block being drawn, if it belongs to this timeline. */
+  _ghost(key, dateIso) {
+    const d = this._drag;
+    if (!d || d.key !== key || d.date !== dateIso) return nothing;
+    const a = Math.min(d.a, d.b);
+    const b = Math.max(d.a, d.b, a + SNAP_MIN);
+    const label = `${minutesToHHMM(a)}–${minutesToHHMM(b % DAY_MIN)}`;
+    const style =
+      d.axis === "x"
+        ? `left:${pct(a)};width:${((b - a) / DAY_MIN) * 100}%`
+        : `top:${(a / DAY_MIN) * 100}%;height:${((b - a) / DAY_MIN) * 100}%`;
+    return html`<div class="ghost ${d.axis}" style=${style}><span class="tnum">${label}</span></div>`;
   }
 
   /** Open the editor with an unsaved copy: no id, so saving creates a new schedule. */
@@ -380,6 +492,7 @@ class HometablePanel extends LitElement {
   }
 
   _rulerClick(ev, date) {
+    if (this._suppressClick) return;
     const rect = ev.currentTarget.getBoundingClientRect();
     const minute = ((ev.clientX - rect.left) / rect.width) * DAY_MIN;
     this._openEditor({ date, minute });
@@ -598,7 +711,9 @@ class HometablePanel extends LitElement {
               role="button"
               tabindex="-1"
               @click=${(ev) => this._rulerClick(ev, this._selected)}
+              @pointerdown=${(ev) => this._dragStart(ev, { axis: "x", date: this._selected, key: "ruler" })}
             >
+              ${this._ghost("ruler", isoDate(this._selected))}
               ${[0, 3, 6, 9, 12, 15, 18, 21, 24].map(
                 (h) => html`<span
                   class="hour tnum ${h % 6 ? "minor" : ""} ${h === 0 ? "first" : h === 24 ? "last" : ""}"
@@ -661,7 +776,7 @@ class HometablePanel extends LitElement {
         role="button"
         tabindex="0"
         aria-label=${label}
-        @click=${() => (this._detailKey = item.key)}
+        @click=${() => !this._suppressClick && (this._detailKey = item.key)}
         @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), (this._detailKey = item.key))}
       >
         <div class="label">
@@ -676,7 +791,13 @@ class HometablePanel extends LitElement {
             </div>
           </div>
         </div>
-        <div class="track" style="--c:${color}">
+        <div
+          class="track"
+          style="--c:${color}"
+          @pointerdown=${(ev) =>
+            this._dragStart(ev, { axis: "x", date: this._selected, key: item.key, targets: enabled ? item.model?.targets : null })}
+        >
+          ${this._ghost(item.key, isoDate(this._selected))}
           <div class="rail"></div>
           ${occ.map((o) => this._renderOcc(item, o))}
           ${today ? html`<div class="now" style="left:${pct(nowMin)}"></div>` : nothing}
@@ -780,11 +901,13 @@ class HometablePanel extends LitElement {
         class="wcol daylight ${this._isToday(date) ? "today" : ""}"
         style="${style};--dl-dir:to bottom"
         @click=${(ev) => {
-          if (ev.target !== ev.currentTarget) return;
+          if (ev.target !== ev.currentTarget || this._suppressClick) return;
           const rect = ev.currentTarget.getBoundingClientRect();
           this._openEditor({ date, minute: ((ev.clientY - rect.top) / rect.height) * DAY_MIN });
         }}
+        @pointerdown=${(ev) => ev.target === ev.currentTarget && this._dragStart(ev, { axis: "y", date, key: `week:${dateIso}` })}
       >
+        ${this._ghost(`week:${dateIso}`, dateIso)}
         ${bands.map(
           ({ item, o }, i) => html`<button
             class="wband"
@@ -1300,6 +1423,43 @@ class HometablePanel extends LitElement {
         position: relative;
         height: 44px;
         margin-right: 20px;
+      }
+      /* Drawing a new block: no text selection or callout on a long press. */
+      .track,
+      .wcol {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      .ghost {
+        position: absolute;
+        z-index: 3;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 2px dashed var(--tp-accent);
+        border-radius: 10px;
+        background: color-mix(in srgb, var(--tp-accent) 16%, transparent);
+        pointer-events: none;
+      }
+      .ghost.x {
+        top: 4px;
+        bottom: 4px;
+        min-width: 4px;
+      }
+      .ghost.y {
+        left: 2px;
+        right: 2px;
+        min-height: 4px;
+      }
+      .ghost span {
+        padding: 2px 6px;
+        border-radius: 6px;
+        background: var(--tp-surface);
+        color: var(--tp-accent-ink);
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
       }
       .rail {
         position: absolute;
