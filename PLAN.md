@@ -336,9 +336,9 @@ v0.4.0
 13. [x] E2E, release 0.4.0
 
 v0.5.0
-14. [ ] `hometable/card` + kortet + kortredigering
-15. [ ] Kørsler fra recorder + traces, visning
-16. [ ] E2E, review-runde med subagenter, release 0.5.0
+14. [x] `hometable/card` + kortet + kortredigering
+15. [x] Kørsler fra logbogen, visning og link til traces
+16. [x] E2E, review med en separat agent, release 0.5.0
 
 ## v0.3.0: bygget (15. dec. 2026)
 
@@ -353,3 +353,9 @@ v0.5.0
 - **Scheduler-konvertering:** programmer med flere tidsrum døgnet rundt bliver nu til start, trin og slut. Det længste tidsrum bliver standard.
 - **Pause:** `.storage/hometable` gemmer pauser og hvilke automationer Hometable selv slog fra. Afstemningen kører, når HA er startet, og ved hver grænse. Det, der blev slået til i hånden, respekteres. "Alle" følger tidsstyrede automationer, ikke dem der reagerer på hændelser, og ikke Scheduler-component (den har sin egen til/fra). Kontakten `switch.hometable_*` (Ferietilstand) er en pause uden slut.
 - Testet i en rigtig HA: pause 3 dage fra detaljearket og genoptag, ferie over datoer med banner og skravering, og ferie-kontakten.
+
+## v0.5.0: bygget (15. dec. 2026)
+
+- **Kort:** `hometable-card` indlæses for alle via `frontend.add_extra_js_url`. `hometable/card` kræver kun login og sender navn, ikon, enhedstype og tider for i dag og i morgen. Handlinger sendes kun, når en admin har slået `card_details` til (integrationens options, sat fra Indstillinger i panelet). Konfiguration og betingelser sendes aldrig. Testet med en rigtig bruger, der ikke er admin.
+- **Planlagt vs. kørt:** ændret i forhold til planen. Det bygger på logbogen (`logbook/get_events`, hændelsen `automation_triggered`), ikke på `last_triggered`-historik, fordi HA ikke gemmer `last_triggered` i recorderen. En kørsel tæller, hvis den ligger inden for ±3 min af det planlagte tidspunkt. For Hometable-tidsplaner betyder "kørt", at automationen blev udløst; ugedage og betingelser afgøres inde i den, så detaljearket linker til traces. `stored_traces` blev ikke ændret, så det gemte format er det samme.
+- Panelet slår markeringer fra for automationer, der er slået fra eller sat på pause, og når logbogen ikke findes.
