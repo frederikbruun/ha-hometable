@@ -26,6 +26,7 @@ from .pause import PauseManager
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PLATFORMS = [Platform.SWITCH]
+CARD_URL = f"{STATIC_URL}/hometable-card.js?v={VERSION}"
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -60,6 +61,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _started))
 
+    # The dashboard card is for everyone, so it loads for every user.
+    frontend.add_extra_js_url(hass, CARD_URL)
+
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL_PATH,
@@ -76,6 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Remove the sidebar panel, the switch and the pause timers."""
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
+    frontend.remove_extra_js_url(hass, CARD_URL)
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if manager := hass.data.get(DOMAIN, {}).pop("pauses", None):
         manager.async_unload()

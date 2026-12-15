@@ -82,6 +82,7 @@ class HometablePanel extends LitElement {
     _convertProblems: { state: true },
     _offerDisable: { state: true },
     _pauseSheet: { state: true },
+    _settings: { state: true },
   };
 
   constructor() {
@@ -117,7 +118,9 @@ class HometablePanel extends LitElement {
     document.addEventListener("visibilitychange", this._onVisible);
     this._onKey = (ev) => {
       if (ev.key !== "Escape") return;
-      if (this._pauseSheet) {
+      if (this._settings) {
+        this._settings = null;
+      } else if (this._pauseSheet) {
         this._pauseSheet = null;
       } else if (this._editor) {
         const editor = this.renderRoot.querySelector("hometable-editor");
@@ -609,6 +612,7 @@ class HometablePanel extends LitElement {
             }}
           ></hometable-pause>`
         : nothing}
+      ${this._settings ? this._renderSettings() : nothing}
       ${this._toast ? html`<div class="toast" role="status">${this._toast}</div>` : nothing}
     `;
   }
@@ -683,6 +687,9 @@ class HometablePanel extends LitElement {
           </button>
           <button class="btn pausebtn" aria-label=${t.pauseTitle} title=${t.pauseTitle} @click=${() => (this._pauseSheet = {})}>
             <ha-icon icon="mdi:beach"></ha-icon><span class="pauselabel">${t.pauseTitle}</span>
+          </button>
+          <button class="icon-btn settingsbtn" aria-label=${t.settings} title=${t.settings} @click=${() => this._openSettings()}>
+            <ha-icon icon="mdi:cog-outline"></ha-icon>
           </button>
           <select aria-label=${t.allAreas} .value=${this._area} @change=${(ev) => (this._area = ev.target.value)}>
             <option value="">${t.allAreas}</option>
@@ -1294,6 +1301,52 @@ class HometablePanel extends LitElement {
         </section>
       </div>
     `;
+  }
+
+  async _openSettings() {
+    try {
+      this._settings = await this.hass.callWS({ type: "hometable/settings" });
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
+  async _setCardDetails(value) {
+    try {
+      this._settings = await this.hass.callWS({ type: "hometable/settings/set", card_details: value });
+    } catch (err) {
+      this._showToast(err?.message || String(err));
+    }
+  }
+
+  _renderSettings() {
+    const t = this._t;
+    return html`<div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && (this._settings = null)}>
+      <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
+        <header class="sheet-head">
+          <span class="cat" style=${catStyle("#64748B")}><ha-icon icon="mdi:cog-outline"></ha-icon></span>
+          <h2 id="settings-title">${t.settings}</h2>
+          <button class="icon-btn" aria-label=${t.close} @click=${() => (this._settings = null)}>
+            <ha-icon icon="mdi:close"></ha-icon>
+          </button>
+        </header>
+        <div class="sheet-body">
+          <h4 class="section-title">${t.cardTitle}<span class="hint">${t.cardHint}</span></h4>
+          <div class="card rows">
+            <div class="rowline">
+              <span class="grow">${t.cardDetails}<span class="sub2">${t.cardDetailsHint}</span></span>
+              <button
+                class="switch"
+                role="switch"
+                aria-checked=${Boolean(this._settings.card_details)}
+                aria-label=${t.cardDetails}
+                @click=${() => this._setCardDetails(!this._settings.card_details)}
+              ></button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>`;
   }
 
   _pausedText(item) {
@@ -2210,6 +2263,15 @@ class HometablePanel extends LitElement {
       }
       :host([dark]) .badge.paused {
         color: #5fd6c6;
+      }
+      .sub2 {
+        display: block;
+        margin-top: 2px;
+        font-size: 13px;
+        color: var(--tp-muted);
+      }
+      .settingsbtn {
+        color: var(--tp-muted);
       }
       .pausebtn {
         display: inline-flex;

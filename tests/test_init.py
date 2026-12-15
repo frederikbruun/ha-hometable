@@ -631,3 +631,11 @@ async def test_card_filters_by_key(hass: HomeAssistant, hass_ws_client) -> None:
     keys = [i["key"] for i in (await client.receive_json())["result"]["items"]]
     await client.send_json({"id": 2, "type": "hometable/card", "keys": keys[:1]})
     assert [i["key"] for i in (await client.receive_json())["result"]["items"]] == keys[:1]
+
+
+async def test_card_script_loads_for_everyone(hass: HomeAssistant) -> None:
+    from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
+
+    await _setup(hass)
+    urls = hass.data[DATA_EXTRA_MODULE_URL].urls if hasattr(hass.data[DATA_EXTRA_MODULE_URL], "urls") else hass.data[DATA_EXTRA_MODULE_URL]
+    assert any("hometable-card.js" in url for url in urls)
