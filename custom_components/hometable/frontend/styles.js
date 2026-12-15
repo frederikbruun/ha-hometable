@@ -27,6 +27,8 @@ export const tokens = css`
     --tp-label-width: 260px;
     font-family: var(--ha-font-family-body, Roboto, Helvetica, system-ui, sans-serif);
     color: var(--tp-text);
+    /* Native checkboxes and radios in the accent instead of the browser's blue. */
+    accent-color: var(--tp-accent);
   }
   :host([dark]) {
     --tp-bg: var(--primary-background-color, #111218);
