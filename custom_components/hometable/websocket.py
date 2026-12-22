@@ -239,7 +239,8 @@ def ws_card(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Today and tomorrow for the dashboard card. Any logged-in user may ask."""
-    connection.send_result(msg["id"], build_card(hass, msg.get("areas"), msg.get("keys")))
+    card = build_card(hass, connection.user, msg.get("areas"), msg.get("keys"))
+    connection.send_result(msg["id"], card)
 
 
 @websocket_api.websocket_command({vol.Required("type"): "hometable/settings"})

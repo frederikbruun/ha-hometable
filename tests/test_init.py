@@ -659,6 +659,43 @@ async def test_card_filters_by_key(hass: HomeAssistant, hass_ws_client) -> None:
     assert [i["key"] for i in (await client.receive_json())["result"]["items"]] == keys[:1]
 
 
+async def test_card_only_shows_what_the_user_may_see(
+    hass: HomeAssistant, hass_ws_client, hass_read_only_user, hass_read_only_access_token
+) -> None:
+    await _setup(hass)
+    allowed = "automation.kaffe_pa_hverdage"
+    hass_read_only_user.mock_policy({"entities": {"entity_ids": {allowed: {"read": True}}}})
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    card = (await client.receive_json())["result"]
+    assert [i["key"] for i in card["items"]] == [allowed]
+    assert {e["key"] for e in card["events"]} <= {allowed}
+
+
+async def test_card_shows_the_next_time_of_an_hourly_automation(
+    hass: HomeAssistant, hass_ws_client, monkeypatch
+) -> None:
+    """Regression: something that ran every hour filled the whole list of coming events."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-14T12:10:00+01:00")
+    assert await async_setup_component(hass, "homeassistant", {})
+    automations = [
+        {"id": "1", "alias": "Hver time", "triggers": [{"trigger": "time_pattern", "minutes": 5}], "actions": []},
+        {"id": "2", "alias": "Aften", "triggers": [{"trigger": "time", "at": "19:00:00"}], "actions": []},
+    ]
+    assert await async_setup_component(hass, "automation", {"automation": automations})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    card = (await client.receive_json())["result"]
+    assert [(e["name"], e["at"][:16]) for e in card["events"]] == [
+        ("Hver time", "2026-12-14T13:05"), ("Aften", "2026-12-14T19:00"), ("Aften", "2026-12-15T19:00"),
+    ]
+    assert len(next(i for i in card["items"] if i["name"] == "Hver time")["spans"]) == 24
+
+
 async def test_card_script_loads_for_everyone(hass: HomeAssistant) -> None:
     from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 

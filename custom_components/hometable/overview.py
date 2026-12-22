@@ -359,7 +359,9 @@ def _schedule_items(hass: HomeAssistant, start: date, days: int) -> list[dict[st
     return items
 
 
-def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any]:
+def build_overview(
+    hass: HomeAssistant, start: date, days: int, *, conflicts: bool = True
+) -> dict[str, Any]:
     """The full payload for the panel."""
     resolvers = make_resolvers(hass)
     sun = {}
@@ -380,9 +382,10 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         item["occurrences"], item["truncated"] = _capped(item["occurrences"], limit)
         budget -= len(item["occurrences"])
     pauses = _mark_paused(hass, items)
-    conflicts = find_conflicts([i for i in items if not i.get("paused_until")])
-    for item in items:
-        item["conflicts"] = conflicts.get(item["key"], [])
+    if conflicts:
+        found = find_conflicts([i for i in items if not i.get("paused_until")])
+        for item in items:
+            item["conflicts"] = found.get(item["key"], [])
     return {
         "generated_at": dt_util.now().isoformat(),
         "timezone": str(dt_util.get_default_time_zone()),
@@ -405,7 +408,7 @@ def conflicts_for_model(
     start = dt_util.now().date()
     others = [
         item
-        for item in build_overview(hass, start, CONFLICT_CHECK_DAYS)["items"]
+        for item in build_overview(hass, start, CONFLICT_CHECK_DAYS, conflicts=False)["items"]
         if not (model.get("id") and item.get("id") == model["id"])
         and item["key"] not in (exclude or set())
         and not item.get("paused_until")
