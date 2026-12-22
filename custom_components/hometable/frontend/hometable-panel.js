@@ -34,6 +34,9 @@ import {
 } from "./format.js";
 import "./editor.js";
 import "./pause-sheet.js";
+// Every page loads the card, except one that was open when Hometable was added. After
+// a look at the panel, the card can then be put on a dashboard without a reload.
+import "./hometable-card.js";
 
 const HOUR_PX = 26; // week view
 const DAY_MIN = 1440;

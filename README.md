@@ -63,6 +63,7 @@ If you change, switch off or delete a schedule while it is running, its end woul
    [![Add the Hometable integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=hometable)
 
    Or by hand: *Settings → Devices & services → Add integration → Hometable*.
+4. Open **Hometable** in the sidebar. If you can't find the dashboard card afterwards, reload the page, or close and open the app.
 
 **Manual:** copy `custom_components/hometable` into `config/custom_components/`, restart and add the integration.
 
@@ -120,6 +121,7 @@ En tidsplan, du laver i Hometable, gemmes som en **helt almindelig automation** 
 1. Åbn Hometable i HACS med den øverste blå knap under [Installation](#installation), og download den. Du kan også selv vælge ⋮ → *Custom repositories* i HACS, tilføje `https://github.com/frederikbruun/ha-hometable` med typen *Integration* og søge efter **Hometable**.
 2. Genstart Home Assistant.
 3. Tryk på den nederste blå knap, eller gå til *Indstillinger → Enheder & tjenester → Tilføj integration → Hometable*.
+4. Åbn **Hometable** i sidemenuen. Kan du ikke finde dashboard-kortet bagefter, så genindlæs siden, eller luk og åbn appen.
 
 Hometable kræver en administrator og Home Assistant 2024.10 eller nyere.
 

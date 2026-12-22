@@ -390,6 +390,7 @@ Hele projektet er gennemgået og prøvet i rigtige udgaver af Home Assistant: 20
 - **Sol-automationer manglede på tidslinjen.** Home Assistants editor laver nu `sun.sunset` med venner i stedet for den gamle `sun`-trigger. De endte under "Reagerer på hændelser". Nu forstås solopgang, solnedgang, daggry, skumring, solmiddag, solmidnat, den blå og den gyldne time (tiderne er sammenlignet med HA's egne triggere fire steder i verden).
 - **"Konfigurationsfejl" på kortet.** Årsagen var ikke, at kortet var langsomt, men at det kom *for tidligt*: før HA 2026.11 blev det hentet samtidig med HA's egen app, som sætter sit eget register over elementer op undervejs. Kom kortet først, kendte dashboardet det ikke. `card-loader.js` venter nu på appen.
 - **Panel og kort kunne gå i stykker efter en opdatering.** Kun den første fil havde version i adressen, så browseren blandede nye og gamle filer. Nu ligger filerne i en mappe, der er navngivet efter deres indhold.
+- **Kortet manglede i listen lige efter installationen.** En side, der allerede er åben, henter først kortet, når den genindlæses. Nu tager panelet kortet med, så det er klar, når man har kigget i Hometable.
 - **"Kørte ikke" ved tidsplaner, der lige var lavet.** En rød prik kræver nu, at logbogen går så langt tilbage, og at automationen fandtes med de samme tider (`runs.py`).
 - **CI på main var rød** fra 21. dec., fordi en ny `habluetooth` slap ind. Testene bruger nu HA's egen testpakke (`pytest-homeassistant`) med HA's egne versioner. Den gamle pakke er ikke opdateret siden HA 2026.10.
 
