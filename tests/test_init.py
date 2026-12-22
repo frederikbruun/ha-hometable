@@ -1,6 +1,7 @@
 """Setup and websocket tests against a real (test) Home Assistant."""
 
 import copy
+import re
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -638,7 +639,26 @@ async def test_card_script_loads_for_everyone(hass: HomeAssistant) -> None:
 
     await _setup(hass)
     urls = hass.data[DATA_EXTRA_MODULE_URL].urls if hasattr(hass.data[DATA_EXTRA_MODULE_URL], "urls") else hass.data[DATA_EXTRA_MODULE_URL]
-    assert any("hometable-card.js" in url for url in urls)
+    assert any("card-loader.js" in url for url in urls)
+
+
+async def test_frontend_files_change_address_together(hass: HomeAssistant, hass_client) -> None:
+    """Regression: after an upgrade a browser mixed new files with old ones it had kept."""
+    from custom_components.hometable import FRONTEND_DIR, _frontend_version
+
+    await _setup(hass)
+    module_url = hass.data["frontend_panels"]["hometable"].config["_panel_custom"]["module_url"]
+    folder, name = module_url.rsplit("/", 1)
+    assert folder.endswith(f"/{_frontend_version()}") and name == "hometable-panel.js"
+    client = await hass_client()
+    for path in FRONTEND_DIR.glob("*.js"):
+        # Imports are relative, so every file is served from the versioned folder.
+        for imported in re.findall(r'(?:from|import)\s*\(?"([^"]+)"', path.read_text()):
+            if path.name != "lit.js":
+                assert imported.startswith("./") and (FRONTEND_DIR / imported).is_file(), imported
+        response = await client.get(f"{folder}/{path.name}")
+        assert response.status == 200
+        assert "max-age" in response.headers["Cache-Control"]
 
 
 async def test_card_shows_overnight_schedules_as_running(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:

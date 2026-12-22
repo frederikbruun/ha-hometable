@@ -300,4 +300,7 @@ export class HometablePause extends LitElement {
   ];
 }
 
-customElements.define("hometable-pause", HometablePause);
+// Already there if the page stayed open while Hometable was upgraded.
+if (!customElements.get("hometable-pause")) {
+  customElements.define("hometable-pause", HometablePause);
+}

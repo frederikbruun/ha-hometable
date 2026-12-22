@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from homeassistant.components import frontend, panel_custom
@@ -19,14 +20,20 @@ from .const import (
     PANEL_TITLE,
     PANEL_URL_PATH,
     STATIC_URL,
-    VERSION,
 )
 from .overview import async_reset_running, timed_automation_ids
 from .pause import PauseManager
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
 PLATFORMS = [Platform.SWITCH]
-CARD_URL = f"{STATIC_URL}/hometable-card.js?v={VERSION}"
+
+
+def _frontend_version() -> str:
+    """A name for exactly these frontend files, which changes when any of them does."""
+    digest = hashlib.sha256()
+    for path in sorted(FRONTEND_DIR.glob("*.js")):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -34,12 +41,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.setdefault(DOMAIN, {})
     # Static routes and websocket commands cannot be unregistered, so they are
     # registered once per Home Assistant run, even if the entry is reloaded.
-    if not data.get("registered"):
+    if "frontend_url" not in data:
+        # The version is in the path, not in a query, because the files import each
+        # other: they all change address together, and a browser that has kept some
+        # of them for days can never mix files from two versions.
+        url = f"{STATIC_URL}/{await hass.async_add_executor_job(_frontend_version)}"
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(STATIC_URL, str(FRONTEND_DIR), cache_headers=False)]
+            [StaticPathConfig(url, str(FRONTEND_DIR), cache_headers=True)]
         )
         websocket.async_register(hass)
-        data["registered"] = True
+        data["frontend_url"] = url
 
     manager = PauseManager(
         hass,
@@ -58,7 +69,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(async_at_started(hass, _started))
 
     # The dashboard card is for everyone, so it loads for every user.
-    frontend.add_extra_js_url(hass, CARD_URL)
+    frontend.add_extra_js_url(hass, f"{data['frontend_url']}/card-loader.js")
 
     await panel_custom.async_register_panel(
         hass,
@@ -66,7 +77,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         webcomponent_name=PANEL_COMPONENT_NAME,
         sidebar_title=PANEL_TITLE,
         sidebar_icon=PANEL_ICON,
-        module_url=f"{STATIC_URL}/hometable-panel.js?v={VERSION}",
+        module_url=f"{data['frontend_url']}/hometable-panel.js",
         require_admin=True,
         config={},
     )
@@ -75,10 +86,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Remove the sidebar panel, the switch and the pause timers."""
+    data = hass.data[DOMAIN]
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
-    frontend.remove_extra_js_url(hass, CARD_URL)
+    frontend.remove_extra_js_url(hass, f"{data['frontend_url']}/card-loader.js")
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if manager := hass.data.get(DOMAIN, {}).pop("pauses", None):
+    if manager := data.pop("pauses", None):
         manager.async_unload()
         await manager.async_flush()
     return unloaded
