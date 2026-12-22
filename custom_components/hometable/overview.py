@@ -180,13 +180,11 @@ def _mark_paused(hass: HomeAssistant, items: list[dict[str, Any]]) -> list[dict[
         if item["kind"] != "automation":
             continue
         item["paused_until"] = manager.paused_until(item["entity_id"])
-        if not manager.pauses:
-            continue
-        for occ in item["occurrences"]:
-            moment = datetime.combine(
-                date.fromisoformat(occ["date"]), time(occ["start_min"] // 60, occ["start_min"] % 60), tzinfo=zone
-            )
-            if manager.covers(item["entity_id"], dt_util.as_utc(moment)):
+        windows = manager.windows(item["entity_id"])
+        for occ in item["occurrences"] if windows else ():
+            clock = time(occ["start_min"] // 60, occ["start_min"] % 60, tzinfo=zone)
+            moment = datetime.combine(date.fromisoformat(occ["date"]), clock)
+            if any(start <= moment and (end is None or moment < end) for start, end in windows):
                 occ["paused"] = True
     return manager.as_list()
 

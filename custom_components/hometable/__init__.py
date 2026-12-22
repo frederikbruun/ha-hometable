@@ -66,7 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # middle of a pause switches nothing back on by mistake.
     async def _started(_hass: HomeAssistant) -> None:
         data["started"] = dt_util.utcnow()
-        await manager.async_reconcile()
+        await manager.async_reconcile(startup=True)
 
     entry.async_on_unload(async_at_started(hass, _started))
 
@@ -93,8 +93,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     frontend.remove_extra_js_url(hass, f"{data['frontend_url']}/card-loader.js")
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if manager := data.pop("pauses", None):
-        manager.async_unload()
-        await manager.async_flush()
+        if entry.disabled_by is not None:
+            # Nobody would switch the paused automations back on while it is disabled.
+            await manager.async_suspend()
+        else:
+            manager.async_unload()
+            await manager.async_flush()
     return unloaded
 
 

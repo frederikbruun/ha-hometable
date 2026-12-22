@@ -211,3 +211,58 @@ async def test_only_automations_and_a_limited_number_of_pauses(hass: HomeAssista
         assert (await client.receive_json())["error"]["code"] == "too_many"
     finally:
         pause_module.MAX_PAUSES = old
+
+
+async def test_restart_during_a_vacation_switches_automations_off_again(hass: HomeAssistant) -> None:
+    """Regression: "initial_state: true" brought an automation back in the middle of a vacation."""
+    manager = await _setup(hass)
+    await hass.services.async_call("automation", "turn_off", {"entity_id": "automation.aften"}, blocking=True)
+    await manager.async_set_vacation(True)
+    assert "automation.morgen" in manager.paused_by_us and "automation.aften" in manager.left_off
+    # What a restart does: the timers are gone, and Home Assistant starts both switched on.
+    manager.async_unload()
+    for entity_id in ("automation.morgen", "automation.aften"):
+        await hass.services.async_call("automation", "turn_on", {"entity_id": entity_id}, blocking=True)
+    await manager.async_reconcile(startup=True)
+    assert _state(hass, "automation.morgen") == "off"
+    assert _state(hass, "automation.aften") == "off"
+
+    await manager.async_set_vacation(False)
+    assert _state(hass, "automation.morgen") == "on"
+    assert _state(hass, "automation.aften") == "on"
+
+
+async def test_switched_on_by_hand_is_no_longer_shown_as_paused(hass: HomeAssistant, hass_ws_client) -> None:
+    """Regression: the panel said "paused" about an automation that was running."""
+    manager = await _setup(hass)
+    await manager.async_set_vacation(True)
+    await hass.services.async_call("automation", "turn_on", {"entity_id": "automation.aften"}, blocking=True)
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "days": 7})
+    items = {i["entity_id"]: i for i in (await client.receive_json())["result"]["items"]}
+    assert items["automation.aften"]["paused_until"] is None
+    assert not any(o.get("paused") for o in items["automation.aften"]["occurrences"])
+    assert items["automation.morgen"]["paused_until"] == "indefinite"
+
+    # Switching the vacation on once more changes nothing, and it survives a restart.
+    await manager.async_set_vacation(True)
+    await manager.async_reconcile(startup=True)
+    assert _state(hass, "automation.aften") == "on"
+    assert _state(hass, "automation.morgen") == "off"
+
+
+async def test_disabling_hometable_ends_its_hold_on_automations(hass: HomeAssistant) -> None:
+    from homeassistant.config_entries import ConfigEntryDisabler
+
+    manager = await _setup(hass)
+    await manager.async_set_vacation(True)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "on"
+
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert _state(hass, "automation.morgen") == "off"
+    assert hass.data[DOMAIN]["pauses"].vacation_on
