@@ -3,7 +3,7 @@
 // decides how much it may show.
 
 import { LitElement, html, css, nothing } from "./lit.js";
-import { COLORS, categoryForDomain, catStyle, entityName } from "./format.js";
+import { COLORS, categoryForDomain, catStyle, entityName, usesAmPm } from "./format.js";
 
 const STRINGS = {
   da: {
@@ -142,7 +142,7 @@ class HometableCard extends LitElement {
       clearTimeout(this._soon);
       this._soon = setTimeout(() => this._fetch(), back ? 0 : 500);
     }
-    return changed.size > 1 || back || old.language !== this.hass.language;
+    return changed.size > 1 || back || old.locale !== this.hass.locale;
   }
 
   updated() {
@@ -177,10 +177,12 @@ class HometableCard extends LitElement {
     }
   }
 
-  _clock(iso) {
-    return new Date(iso).toLocaleTimeString(this.hass.language?.startsWith("da") ? "da-DK" : "en-GB", {
+  _clock(moment) {
+    const ampm = usesAmPm(this.hass.locale);
+    const locale = ampm ? "en-US" : this.hass.language?.startsWith("da") ? "da-DK" : "en-GB";
+    return new Date(moment).toLocaleTimeString(locale, {
       timeZone: this.hass.config.time_zone,
-      hour: "2-digit",
+      hour: ampm ? "numeric" : "2-digit",
       minute: "2-digit",
     });
   }
@@ -234,6 +236,7 @@ class HometableCard extends LitElement {
     const ss = minutes(d.sun?.sunset);
     const style = sr != null && ss != null ? `--sr:${pct(sr)};--ss:${pct(ss)}` : "";
     const now = this._nowMinute();
+    const hours = usesAmPm(this.hass.locale) ? ["12 AM", "6 AM", "12 PM", "6 PM", "12 AM"] : ["00", "06", "12", "18", "24"];
     return html`<div class="day" style=${style} aria-hidden="true">
         <div class="track">
           ${d.items.flatMap((item) =>
@@ -246,7 +249,7 @@ class HometableCard extends LitElement {
           <span class="past" style="width:${pct(now)}"></span>
           <span class="now" style="left:${pct(now)}"></span>
         </div>
-        <div class="hours"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+        <div class="hours">${hours.map((hour) => html`<span>${hour}</span>`)}</div>
       </div>`;
   }
 
@@ -272,15 +275,10 @@ class HometableCard extends LitElement {
     const d = this._data;
     const title = this._config.title ?? s.title;
     const problem = this._error && (this.hass.config.state === "RUNNING" ? s[this._error] : s.starting);
-    const clock = new Date().toLocaleTimeString(this.hass.language?.startsWith("da") ? "da-DK" : "en-GB", {
-      timeZone: this.hass.config.time_zone,
-      hour: "2-digit",
-      minute: "2-digit",
-    });
     return html`<ha-card>
       <div class="head">
         <span class="title">${title}</span>
-        <span class="clock">${clock}</span>
+        <span class="clock">${this._clock(Date.now())}</span>
       </div>
       ${problem ? html`<p class="empty" role="status">${problem}</p>` : nothing}
       ${d && !problem

@@ -6,18 +6,24 @@ import {
   addDays,
   categoryForDomain,
   categoryOf,
+  clock,
+  clockAt,
+  clockOf,
+  dayAndTime,
   entityName,
   formatAction,
   formatCondition,
   formatDays,
   formatEventTrigger,
-  formatRelative,
+  formatLastRun,
   formatRule,
   hhmmToMinutes,
+  hourMark,
   isoDate,
   minutesToHHMM,
   mondayOf,
   nowInZone,
+  usesAmPm,
   weekdayIndex,
   COLORS,
   SUN_COLORS,
@@ -158,7 +164,7 @@ class HometablePanel extends LitElement {
     if (changed.size !== 1 || !changed.has("hass")) return true;
     const old = changed.get("hass");
     if (!old || !this._data || this._restarted(old)) return true;
-    if (old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
+    if (old.locale !== this.hass.locale || old.themes !== this.hass.themes) return true;
     if (old.localize !== this.hass.localize) return true;
     return this._data.items.some((item) => old.states[item.entity_id] !== this.hass.states[item.entity_id]);
   }
@@ -170,7 +176,7 @@ class HometablePanel extends LitElement {
 
   willUpdate(changed) {
     if (changed.has("hass") && this.hass) {
-      this._L = getStrings(this.hass.language || this.hass.locale?.language);
+      this._L = { ...getStrings(this.hass.language || this.hass.locale?.language), ampm: usesAmPm(this.hass.locale) };
       this.toggleAttribute("dark", Boolean(this.hass.themes?.darkMode));
       if (!changed.get("hass")) {
         // First hass: line "today" up with Home Assistant's time zone.
@@ -605,7 +611,7 @@ class HometablePanel extends LitElement {
     if (!d || d.key !== key || d.date !== dateIso) return nothing;
     const a = Math.min(d.a, d.b);
     const b = Math.max(d.a, d.b, a + SNAP_MIN);
-    const label = `${minutesToHHMM(a)}–${minutesToHHMM(b % DAY_MIN)}`;
+    const label = `${clockAt(a, this._L)}–${clockAt(b % DAY_MIN, this._L)}`;
     const style =
       d.axis === "x"
         ? `left:${pct(a)};width:${((b - a) / DAY_MIN) * 100}%`
@@ -842,7 +848,8 @@ class HometablePanel extends LitElement {
   // ------------------------------------------------------------- day view
 
   _renderDay() {
-    const t = this._t;
+    const L = this._L;
+    const t = L.t;
     const dateIso = isoDate(this._selected);
     const sun = this._sun(dateIso);
     const items = this._visibleItems().filter((item) => item.timed);
@@ -872,11 +879,11 @@ class HometablePanel extends LitElement {
             <div class="label sunlabel">
               <span title=${t.sunrise}>
                 <ha-icon style="color:${SUN_COLORS.sunrise}" icon="mdi:weather-sunset-up"></ha-icon>
-                <span class="tnum">${sun.sunrise || "–"}</span>
+                <span class="tnum">${clock(sun.sunrise, L) || "–"}</span>
               </span>
               <span title=${t.sunset}>
                 <ha-icon style="color:${SUN_COLORS.sunset}" icon="mdi:weather-sunset-down"></ha-icon>
-                <span class="tnum">${sun.sunset || "–"}</span>
+                <span class="tnum">${clock(sun.sunset, L) || "–"}</span>
               </span>
             </div>
             <div
@@ -893,12 +900,12 @@ class HometablePanel extends LitElement {
                 (h) => html`<span
                   class="hour tnum ${h % 6 ? "minor" : ""} ${h === 0 ? "first" : h === 24 ? "last" : ""}"
                   style="left:${pct(h * 60)}"
-                  >${h % 6 ? "" : `${String(h % 24).padStart(2, "0")}:00`}</span
+                  >${h % 6 ? "" : hourMark(h, L)}</span
                 >`
               )}
               <ha-icon class="sunmark" style="left:${pct(sun.sr)};color:${SUN_COLORS.sunrise}" icon="mdi:white-balance-sunny"></ha-icon>
               <ha-icon class="sunmark" style="left:${pct(sun.ss)};color:${SUN_COLORS.sunset}" icon="mdi:weather-night"></ha-icon>
-              ${today ? html`<span class="nowlabel tnum" style="left:${pct(nowMin)}">${minutesToHHMM(nowMin)}</span>` : nothing}
+              ${today ? html`<span class="nowlabel tnum" style="left:${pct(nowMin)}">${clockAt(nowMin, L)}</span>` : nothing}
             </div>
           </div>
         </div>
@@ -928,7 +935,7 @@ class HometablePanel extends LitElement {
 
   _summary(item, occ = null) {
     if (item.kind === "schedule" && occ?.length) {
-      return occ.map((o) => `${o.start}–${o.end}`).join(", ");
+      return occ.map((o) => this._span(o)).join(", ");
     }
     if (!item.rules.length) return "";
     const first = formatRule(item.rules[0], this.hass, this._L).split("\n")[0];
@@ -992,14 +999,9 @@ class HometablePanel extends LitElement {
     `;
   }
 
-  /** HH:MM of a moment in Home Assistant's time zone. */
-  _clockOf(ms) {
-    return new Date(ms).toLocaleTimeString("en-GB", {
-      timeZone: this.hass.config.time_zone,
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
+  /** "17:00", or "17:00–23:00" for something that lasts. */
+  _span(o) {
+    return [o.start, o.end].filter(Boolean).map((at) => clock(at, this._L)).join("–");
   }
 
   _renderRuns(item) {
@@ -1012,8 +1014,8 @@ class HometablePanel extends LitElement {
         ${moments.map(
           (m) => html`<div class="rowline">
             <span class="runmark static ${m.run === false ? "miss" : "ok"}"></span>
-            <span class="grow tnum">${t.plannedAt(minutesToHHMM(m.minute))}${m.kind === "end" ? ` · ${t.phaseEnd}` : m.kind === "step" ? ` · ${t.phaseStep}` : ""}</span>
-            <span class="val tnum">${m.run === false ? t.didNotRun : t.ranAt(this._clockOf(m.run))}</span>
+            <span class="grow tnum">${t.plannedAt(clockAt(m.minute, this._L))}${m.kind === "end" ? ` · ${t.phaseEnd}` : m.kind === "step" ? ` · ${t.phaseStep}` : ""}</span>
+            <span class="val tnum">${m.run === false ? t.didNotRun : t.ranAt(clockOf(m.run, this.hass, this._L))}</span>
           </div>`
         )}
         ${item.id
@@ -1030,13 +1032,13 @@ class HometablePanel extends LitElement {
     const run = this._runAt(item, o, minute);
     if (run === null) return nothing;
     const t = this._t;
-    const label = run === false ? t.didNotRun : t.ranAt(this._clockOf(run));
+    const label = run === false ? t.didNotRun : t.ranAt(clockOf(run, this.hass, this._L));
     return html`<span class="runmark ${run === false ? "miss" : "ok"}" style="left:${pct(minute)}" title=${label}></span>`;
   }
 
   _renderOcc(item, o) {
     if (o.kind === "step") {
-      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>${this._runMark(item, o, o.start_min)}`;
+      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${this._span(o)}></div>${this._runMark(item, o, o.start_min)}`;
     }
     const marks = o.paused ? nothing : html`${!o.continued && o.kind !== "band" && o.kind !== "pattern" ? this._runMark(item, o, o.start_min) : nothing}${o.end_min != null && !o.continues && o.kind !== "band" ? this._runMark(item, o, o.end_min) : nothing}`;
     if (o.end_min !== null && o.end_min !== undefined) {
@@ -1048,11 +1050,11 @@ class HometablePanel extends LitElement {
         o.continues ? "cont-r" : "",
         o.paused ? "paused" : "",
       ].join(" ");
-      const label = o.kind === "band" ? this._summary(item) : `${o.start}–${o.end}`;
+      const label = o.kind === "band" ? this._summary(item) : this._span(o);
       return html`<div class=${cls} style="left:${pct(o.start_min)};width:${width}%" title=${label}></div>${marks}`;
     }
-    return html`<div class="pt ${o.kind === "pattern" ? "small" : ""} ${o.paused ? "paused" : ""}" style="left:${pct(o.start_min)}" title=${o.start}>
-        <span class="pt-time tnum">${o.start}</span>
+    return html`<div class="pt ${o.kind === "pattern" ? "small" : ""} ${o.paused ? "paused" : ""}" style="left:${pct(o.start_min)}" title=${this._span(o)}>
+        <span class="pt-time tnum">${this._span(o)}</span>
       </div>
       ${marks}`;
   }
@@ -1085,7 +1087,7 @@ class HometablePanel extends LitElement {
         <div class="week-scroll">
           <div class="week-body" style="height:${24 * HOUR_PX}px">
             <div class="gutter hours">
-              ${Array.from({ length: 23 }, (_, h) => html`<span class="tnum" style="top:${(h + 1) * HOUR_PX}px">${String(h + 1).padStart(2, "0")}</span>`)}
+              ${Array.from({ length: 23 }, (_, h) => html`<span class="tnum" style="top:${(h + 1) * HOUR_PX}px">${L.ampm ? hourMark(h + 1, L) : String(h + 1).padStart(2, "0")}</span>`)}
             </div>
             ${days.map((date) => this._renderWeekColumn(date, items, nowMin))}
           </div>
@@ -1164,10 +1166,10 @@ class HometablePanel extends LitElement {
           return html`<button
             class="wev ${isSpan ? "wspan" : "wdot"} ${o.continued ? "cont-t" : ""} ${o.continues ? "cont-b" : ""}"
             style="--c:${this._color(item)};top:${top}px;height:${h}px;left:calc(${left}% + ${lane === 0 ? inset : 2}px);width:calc(${width}% - ${lane === 0 ? inset + 2 : 4}px)"
-            title="${o.start}${o.end ? `–${o.end}` : ""} ${item.name}"
+            title="${this._span(o)} ${item.name}"
             @click=${() => (this._detailKey = item.key)}
           >
-            <span class="tnum wtime">${o.start}</span><span class="wname">${item.name}</span>
+            <span class="tnum wtime">${clock(o.start, this._L)}</span><span class="wname">${item.name}</span>
           </button>`;
         })}
         ${this._isToday(date) ? html`<div class="hnow" style="top:${nowMin * scale}px"></div>` : nothing}
@@ -1223,7 +1225,7 @@ class HometablePanel extends LitElement {
           } else patterns.set(o.rule, { item, rule: o.rule, first: o.start_min, last: end, repeat: true });
           continue;
         }
-        rows.push({ item, first: o.start_min, last: o.end_min, start: o.start, end: o.end });
+        rows.push({ item, first: o.start_min, time: this._span(o) });
       }
       rows.push(...patterns.values());
     }
@@ -1233,11 +1235,7 @@ class HometablePanel extends LitElement {
   _agendaRow(row) {
     const { item } = row;
     const cat = categoryOf(item);
-    const time = row.repeat
-      ? `${minutesToHHMM(row.first)}–${minutesToHHMM(row.last)}`
-      : row.end
-      ? `${row.start}–${row.end}`
-      : row.start;
+    const time = row.time ?? `${clockAt(row.first, this._L)}–${clockAt(row.last, this._L)}`;
     const repeat = row.repeat ? formatRule(item.rules[row.rule], this.hass, this._L, false) : null;
     return html`<button class="arow ${this._enabled(item) ? "" : "off"}" @click=${() => (this._detailKey = item.key)}>
       <span class="atime tnum">${time}</span>
@@ -1335,7 +1333,7 @@ class HometablePanel extends LitElement {
                 ${occ.map((o) => this._renderOcc(item, o))}
                 ${today ? html`<div class="now" style="left:${pct(this._nowMin())}"></div>` : nothing}
               </div>
-              <div class="mini-hours tnum"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>00:00</span></div>
+              <div class="mini-hours tnum">${[0, 6, 12, 18, 24].map((h) => html`<span>${hourMark(h, L)}</span>`)}</div>
             </div>
 
             ${item.rules.length
@@ -1404,7 +1402,7 @@ class HometablePanel extends LitElement {
               ? html`<div class="card rows lastrun">
                   <div class="rowline">
                     <span class="grow">${t.lastRun}</span>
-                    <span class="val tnum">${formatRelative(this.hass.states[item.entity_id]?.attributes?.last_triggered || item.last_triggered, L)}</span>
+                    <span class="val tnum">${formatLastRun(this.hass.states[item.entity_id]?.attributes?.last_triggered || item.last_triggered, this.hass, L)}</span>
                   </div>
                   ${item.paused_until
                     ? html`<div class="rowline">
@@ -1514,15 +1512,7 @@ class HometablePanel extends LitElement {
   _pausedText(item) {
     const t = this._t;
     if (item.paused_until === "indefinite") return t.pausedIndefinite;
-    const locale = this._L.lang === "da" ? "da-DK" : "en-GB";
-    const when = new Date(item.paused_until).toLocaleString(locale, {
-      timeZone: this.hass.config.time_zone,
-      day: "numeric",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    return t.pausedUntil(when);
+    return t.pausedUntil(dayAndTime(item.paused_until, this.hass, this._L));
   }
 
   async _resume(item) {
@@ -1793,7 +1783,7 @@ class HometablePanel extends LitElement {
       .ruler-wrap {
         position: sticky;
         top: var(--header-height, 56px);
-        z-index: 2;
+        z-index: 4; /* above everything in the rows that scroll behind it */
         padding: 0 0 8px;
         margin-bottom: 4px;
         background: var(--tp-bg);

@@ -3,7 +3,7 @@
 
 import { LitElement, html, css, nothing } from "./lit.js";
 import { tokens, sheet } from "./styles.js";
-import { COLORS, addDays, catStyle, isoDate, nowInZone } from "./format.js";
+import { COLORS, addDays, catStyle, dayAndTime, isoDate, nowInZone } from "./format.js";
 
 const DAY_PRESETS = [1, 2, 3, 7, 14];
 
@@ -67,12 +67,10 @@ export class HometablePause extends LitElement {
 
   /** "15. dec." for a midnight, "15. dec. 14:30" otherwise, in Home Assistant's time zone. */
   _when(iso, dayOnly = false) {
+    if (!dayOnly && !this._isMidnight(iso)) return dayAndTime(iso, this.hass, this.L);
     const locale = this.L.lang === "da" ? "da-DK" : "en-GB";
     const timeZone = this.hass.config.time_zone;
-    const date = new Date(iso);
-    const day = date.toLocaleDateString(locale, { timeZone, day: "numeric", month: "short" });
-    if (dayOnly || this._isMidnight(iso)) return day;
-    return `${day} ${date.toLocaleTimeString(locale, { timeZone, hour: "2-digit", minute: "2-digit" })}`;
+    return new Date(iso).toLocaleDateString(locale, { timeZone, day: "numeric", month: "short" });
   }
 
   /** Whole-day pauses end at the next midnight, so show the last day instead. */

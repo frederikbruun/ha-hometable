@@ -397,7 +397,7 @@ const en = {
   vacationBanner: "Vacation mode is on: all timed automations are paused.",
   pauseBanner: "All timed automations are paused on this day.",
   steps: "Steps along the way",
-  stepsHint: "For example, dim the light at 21:00. Each step changes one or more devices while the schedule runs.",
+  stepsHint: "For example, dim the light at 9 in the evening. Each step changes one or more devices while the schedule runs.",
   stepN: (n) => `Step ${n}`,
   addStep: "Add step",
   errStepEmpty: "Each step must change at least one device. Choose an action for the step under the devices.",
