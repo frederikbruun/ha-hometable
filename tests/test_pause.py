@@ -77,6 +77,7 @@ async def test_vacation_switch_pauses_only_timed_automations(hass: HomeAssistant
 
     # Switched on by hand during the vacation: left alone, even when pauses change.
     await hass.services.async_call("automation", "turn_on", {"entity_id": "automation.aften"}, blocking=True)
+    await hass.async_block_till_done()
     await manager.async_reconcile()
     assert _state(hass, "automation.aften") == "on"
 
@@ -193,6 +194,7 @@ async def test_switched_on_by_hand_after_being_off_stays_on(hass: HomeAssistant)
     await hass.services.async_call("automation", "turn_off", {"entity_id": "automation.aften"}, blocking=True)
     await manager.async_set_vacation(True)
     await hass.services.async_call("automation", "turn_on", {"entity_id": "automation.aften"}, blocking=True)
+    await hass.async_block_till_done()
     await manager.async_reconcile()
     assert _state(hass, "automation.aften") == "on"
 
