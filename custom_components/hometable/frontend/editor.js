@@ -136,7 +136,9 @@ class HometableEditor extends LitElement {
   }
 
   firstUpdated() {
-    if (!this._m.id) this.renderRoot.querySelector("#tp-name")?.focus();
+    // Not on a phone, where the keyboard would cover the schedule just drawn.
+    const mouse = window.matchMedia("(pointer: fine)").matches;
+    if (!this._m.id && mouse) this.renderRoot.querySelector("#tp-name")?.focus();
   }
 
   get t() {

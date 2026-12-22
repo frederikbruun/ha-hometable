@@ -181,14 +181,11 @@ class HometablePanel extends LitElement {
       }
     }
     // Remember what had focus when a sheet opens, to give it back on close.
-    const opening =
-      (changed.has("_detailKey") && this._detailKey && !changed.get("_detailKey")) ||
-      (changed.has("_editor") && this._editor && !changed.get("_editor"));
-    if (opening && !this._returnFocus) this._returnFocus = this.shadowRoot?.activeElement || null;
+    if (this._sheet && !this._focusedSheet) this._returnFocus = this.shadowRoot?.activeElement || null;
   }
 
   updated(changed) {
-    this._moveFocus(changed);
+    this._moveFocus();
     this._scrollWeek();
     if ((changed.has("_data") || changed.has("_selected")) && this._data) this._fetchRuns();
   }
@@ -284,19 +281,30 @@ class HometablePanel extends LitElement {
     return moments.sort((a, b) => a.minute - b.minute);
   }
 
-  async _moveFocus(changed) {
-    if (!changed.has("_detailKey") && !changed.has("_editor")) return;
-    if (this._editor && changed.has("_editor") && !changed.get("_editor")) {
-      const editor = this.renderRoot.querySelector("hometable-editor");
-      await editor?.updateComplete;
-      editor?.renderRoot.querySelector('[role="dialog"]')?.focus();
-    } else if (this._detailKey && changed.has("_detailKey")) {
-      this.renderRoot.querySelector('[role="dialog"]')?.focus();
-    } else if (!this._detailKey && !this._editor) {
+  /** The sheet on top, if one is open. What is behind it can't be reached meanwhile. */
+  get _sheet() {
+    if (this._settings) return "settings";
+    if (this._pauseSheet) return "pause";
+    if (this._editor) return "editor";
+    return this._detailKey ? `detail ${this._detailKey}` : null;
+  }
+
+  async _moveFocus() {
+    const sheet = this._sheet;
+    if (sheet === this._focusedSheet) return;
+    this._focusedSheet = sheet;
+    if (!sheet) {
       const target = this._returnFocus;
       this._returnFocus = null;
       if (target?.isConnected) target.focus();
+      return;
     }
+    // The editor and the pause sheet are elements of their own.
+    const tag = { editor: "hometable-editor", pause: "hometable-pause" }[sheet];
+    const own = tag && this.renderRoot.querySelector(tag);
+    await own?.updateComplete;
+    if (own?.renderRoot.activeElement) return; // it has chosen a field itself
+    (own || this).renderRoot.querySelector('[role="dialog"]')?.focus();
   }
 
   _scrollWeek() {
@@ -621,7 +629,7 @@ class HometablePanel extends LitElement {
     if (!this.hass || !this._L) return nothing;
     const t = this._t;
     return html`
-      <div class="toolbar">
+      <div class="toolbar" ?inert=${Boolean(this._sheet)}>
         ${this.narrow ? this._menuButton() : nothing}
         <h1 class="title">${t.title}</h1>
         <div class="seg view" role="tablist">
@@ -642,7 +650,7 @@ class HometablePanel extends LitElement {
           <ha-icon icon="mdi:plus"></ha-icon><span>${t.newSchedule}</span>
         </button>
       </div>
-      <main class="content">
+      <main class="content" ?inert=${Boolean(this._sheet)}>
         ${this._renderControls()}
         ${this._data?.truncated && !this._error ? html`<p class="note truncated" role="status">${t.truncated}</p>` : nothing}
         ${this._vacationBanner()}
@@ -892,7 +900,7 @@ class HometablePanel extends LitElement {
         ${rows.length === 0 ? html`<p class="muted pad">${t.noMatches}</p>` : nothing}
         ${this._group(rows).map(
           ([name, groupRows]) => html`
-            ${name !== null ? html`<h3 class="group">${name}</h3>` : nothing}
+            ${name !== null ? html`<h2 class="group">${name}</h2>` : nothing}
             <div class="card rows group-card">${groupRows.map(({ item, occ }) => this._renderRow(item, occ, today, nowMin))}</div>
           `
         )}
@@ -994,7 +1002,7 @@ class HometablePanel extends LitElement {
     const t = this._t;
     const moments = this._plannedMoments(item).filter((m) => m.run !== null);
     if (!moments.length) return nothing;
-    return html`<h4 class="section-title">${t.plannedActual}<span class="hint">${item.managed ? t.plannedActualManagedHint : t.plannedActualHint}</span></h4>
+    return html`<h3 class="section-title">${t.plannedActual}<span class="hint">${item.managed ? t.plannedActualManagedHint : t.plannedActualHint}</span></h3>
       <div class="card rows">
         ${moments.map(
           (m) => html`<div class="rowline">
@@ -1297,7 +1305,7 @@ class HometablePanel extends LitElement {
     const subtitle = [kind, item.area_name, !available ? t.unavailable : null].filter(Boolean).join(", ");
     const endTargets = item.model?.end ? item.model.targets.filter((target) => target.end.type !== "none") : [];
     return html`
-      <div class="scrim" @click=${(ev) => ev.target === ev.currentTarget && this._closeDetail()}>
+      <div class="scrim" ?inert=${Boolean(this._pauseSheet)} @click=${(ev) => ev.target === ev.currentTarget && this._closeDetail()}>
         <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="detail-title" tabindex="-1">
           <header class="sheet-head">
             <span class="cat" style=${catStyle(color)}><ha-icon icon=${item.icon || cat.icon}></ha-icon></span>
@@ -1326,11 +1334,11 @@ class HometablePanel extends LitElement {
             </div>
 
             ${item.rules.length
-              ? html`<h4 class="section-title">${t.event}<span class="hint">${t.eventHint}</span></h4>
+              ? html`<h3 class="section-title">${t.event}<span class="hint">${t.eventHint}</span></h3>
                   <div class="card rows">
                     ${item.rules.map((rule, index) => this._renderEventCard(item, rule, color, index))}
                   </div>`
-              : html`<h4 class="section-title">${t.when}</h4>
+              : html`<h3 class="section-title">${t.when}</h3>
                   <div class="card rows">
                     ${item.event_triggers.map(
                       (e) => html`<div class="rowline"><ha-icon icon="mdi:lightning-bolt-outline"></ha-icon><span class="grow">${formatEventTrigger(e, this.hass, L)}</span></div>`
@@ -1338,7 +1346,7 @@ class HometablePanel extends LitElement {
                   </div>
                   ${this._actionsCard(item)}`}
             ${endTargets.length
-              ? html`<h4 class="section-title">${t.standard}<span class="hint">${t.standardHint}</span></h4>
+              ? html`<h3 class="section-title">${t.standard}<span class="hint">${t.standardHint}</span></h3>
                   <div class="card">
                     <div class="event" style="--c:var(--tp-track)">
                       <div class="etitle">${t.whenNoEvent}</div>
@@ -1348,14 +1356,14 @@ class HometablePanel extends LitElement {
               : nothing}
             ${this._renderRuns(item)}
             ${item.conflicts?.length
-              ? html`<h4 class="section-title">
+              ? html`<h3 class="section-title">
                     ${t.conflicts}<span class="hint">${t.conflictHint}</span>
-                  </h4>
+                  </h3>
                   <div class="card rows">
                     ${item.conflicts.map(
                       (c) => html`<div class="rowline clickable" role="button" tabindex="0"
                         @click=${() => (this._detailKey = c.key)}
-                        @keydown=${(ev) => ev.key === "Enter" && (this._detailKey = c.key)}>
+                        @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), (this._detailKey = c.key))}>
                         <span class="cat small" style=${catStyle(COLORS.yellow)}><ha-icon icon="mdi:alert"></ha-icon></span>
                         <span class="grow">${formatConflict(c, this.hass, L)}</span>
                         <ha-icon class="chev" icon="mdi:chevron-right"></ha-icon>
@@ -1364,11 +1372,11 @@ class HometablePanel extends LitElement {
                   </div>`
               : nothing}
             ${item.conditions.length
-              ? html`<h4 class="section-title">
+              ? html`<h3 class="section-title">
                     ${t.onlyIf}${item.model?.end
                       ? html`<span class="hint">${item.model.end_conditions ? t.condBoth : t.condStartOnly}</span>`
                       : nothing}
-                  </h4>
+                  </h3>
                   <div class="card rows">
                     ${item.conditions.map((c) => {
                       const look = conditionLook(c);
@@ -1380,7 +1388,7 @@ class HometablePanel extends LitElement {
                   </div>`
               : nothing}
             ${item.event_triggers.length && item.timed
-              ? html`<h4 class="section-title">${t.alsoReactsTo}</h4>
+              ? html`<h3 class="section-title">${t.alsoReactsTo}</h3>
                   <div class="card rows">
                     ${item.event_triggers.map(
                       (e) => html`<div class="rowline"><ha-icon icon="mdi:lightning-bolt-outline"></ha-icon><span class="grow">${formatEventTrigger(e, this.hass, L)}</span></div>`
@@ -1480,7 +1488,7 @@ class HometablePanel extends LitElement {
           </button>
         </header>
         <div class="sheet-body">
-          <h4 class="section-title">${t.cardTitle}<span class="hint">${t.cardHint}</span></h4>
+          <h3 class="section-title">${t.cardTitle}<span class="hint">${t.cardHint}</span></h3>
           <div class="card rows">
             <div class="rowline">
               <span class="grow">${t.cardDetails}<span class="sub2">${t.cardDetailsHint}</span></span>
@@ -1604,7 +1612,7 @@ class HometablePanel extends LitElement {
 
   _actionsCard(item) {
     if (!item.actions.length) return nothing;
-    return html`<h4 class="section-title">${this._t.does}</h4>
+    return html`<h3 class="section-title">${this._t.does}</h3>
       <div class="card"><div class="event" style="--c:${this._color(item)}"><div class="chips">${item.actions.map((a) => this._actionChip(a))}</div></div></div>`;
   }
 

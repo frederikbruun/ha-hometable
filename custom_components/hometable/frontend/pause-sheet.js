@@ -3,16 +3,9 @@
 
 import { LitElement, html, css, nothing } from "./lit.js";
 import { tokens, sheet } from "./styles.js";
-import { COLORS, catStyle } from "./format.js";
+import { COLORS, addDays, catStyle, isoDate, nowInZone } from "./format.js";
 
 const DAY_PRESETS = [1, 2, 3, 7, 14];
-
-function isoDay(date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
 
 export class HometablePause extends LitElement {
   static properties = {
@@ -35,15 +28,19 @@ export class HometablePause extends LitElement {
 
   constructor() {
     super();
-    const tomorrow = new Date(Date.now() + 86400000);
     this._mode = "days";
     this._days = 1;
-    this._from = isoDay(tomorrow);
-    this._to = isoDay(new Date(Date.now() + 7 * 86400000));
     this._all = true;
     this._chosen = new Set();
     this._reset = true;
     this._query = "";
+  }
+
+  willUpdate() {
+    if (this._from !== undefined || !this.hass) return;
+    const today = nowInZone(this.hass.config.time_zone);
+    this._from = isoDate(addDays(today, 1));
+    this._to = isoDate(addDays(today, 7));
   }
 
   get t() {
@@ -269,6 +266,8 @@ export class HometablePause extends LitElement {
       }
       .seg.wide button {
         flex: 1;
+        padding: 0 4px;
+        white-space: nowrap;
       }
       .choices {
         max-height: 260px;
