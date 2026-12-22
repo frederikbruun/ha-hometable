@@ -486,3 +486,15 @@ def test_device_actions():
         {"action": "mobile_app.notify", "entity_ids": [], "refs": {"device_id": ["d3"]}},
     ]
     assert parsed.conditional
+
+
+def test_several_entities_in_one_text():
+    parsed = p(
+        """
+        trigger: {platform: time, at: "22:00"}
+        action:
+          service: light.turn_off
+          entity_id: light.hall, light.bed
+        """
+    )
+    assert parsed.actions == [{"action": "light.turn_off", "entity_ids": ["light.hall", "light.bed"]}]

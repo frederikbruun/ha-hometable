@@ -124,7 +124,9 @@ def is_entity_id(value: Any) -> bool:
 
 
 def _entity_ids(value: Any) -> list[str]:
-    return [v for v in as_list(value) if is_entity_id(v)]
+    """Entity ids from a list, a single one, or "light.a, light.b" as in older YAML."""
+    texts = [v for v in as_list(value) if isinstance(v, str)]
+    return [e for text in texts for part in text.split(",") if is_entity_id(e := part.strip())]
 
 
 def _refs(target: Any) -> dict[str, Any]:

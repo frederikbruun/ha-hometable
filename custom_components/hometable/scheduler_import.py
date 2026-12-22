@@ -428,20 +428,5 @@ def _start_minutes(slot: dict[str, Any]) -> int:
     return FALLBACK_SUN_MINUTES[point.event] + int(point.offset.total_seconds() // 60)
 
 
-def _slot_length(slot: dict[str, Any]) -> int:
-    """Rough length of a slot in minutes (sun times at their usual hour)."""
-    start, stop = parse_point(slot.get("start")), parse_point(slot.get("stop"))
-    if not start or not stop:
-        return 0
-
-    def minutes(point: TimePoint) -> int:
-        if point.kind == "fixed":
-            return point.at.hour * 60 + point.at.minute
-        base = FALLBACK_SUN_MINUTES[point.event]
-        return base + int(point.offset.total_seconds() // 60)
-
-    return (minutes(stop) - minutes(start)) % (24 * 60)
-
-
 def find_schedule(hass: HomeAssistant, entity_id: str) -> dict[str, Any] | None:
     return next((s for s in read_schedules(hass) if s["entity_id"] == entity_id), None)
