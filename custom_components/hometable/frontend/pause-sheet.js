@@ -3,16 +3,9 @@
 
 import { LitElement, html, css, nothing } from "./lit.js";
 import { tokens, sheet } from "./styles.js";
-import { COLORS, catStyle } from "./format.js";
+import { COLORS, addDays, catStyle, dayAndTime, isoDate, nowInZone } from "./format.js";
 
 const DAY_PRESETS = [1, 2, 3, 7, 14];
-
-function isoDay(date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
 
 export class HometablePause extends LitElement {
   static properties = {
@@ -35,15 +28,19 @@ export class HometablePause extends LitElement {
 
   constructor() {
     super();
-    const tomorrow = new Date(Date.now() + 86400000);
     this._mode = "days";
     this._days = 1;
-    this._from = isoDay(tomorrow);
-    this._to = isoDay(new Date(Date.now() + 7 * 86400000));
     this._all = true;
     this._chosen = new Set();
     this._reset = true;
     this._query = "";
+  }
+
+  willUpdate() {
+    if (this._from !== undefined || !this.hass) return;
+    const today = nowInZone(this.hass.config.time_zone);
+    this._from = isoDate(addDays(today, 1));
+    this._to = isoDate(addDays(today, 7));
   }
 
   get t() {
@@ -70,12 +67,10 @@ export class HometablePause extends LitElement {
 
   /** "15. dec." for a midnight, "15. dec. 14:30" otherwise, in Home Assistant's time zone. */
   _when(iso, dayOnly = false) {
+    if (!dayOnly && !this._isMidnight(iso)) return dayAndTime(iso, this.hass, this.L);
     const locale = this.L.lang === "da" ? "da-DK" : "en-GB";
     const timeZone = this.hass.config.time_zone;
-    const date = new Date(iso);
-    const day = date.toLocaleDateString(locale, { timeZone, day: "numeric", month: "short" });
-    if (dayOnly || this._isMidnight(iso)) return day;
-    return `${day} ${date.toLocaleTimeString(locale, { timeZone, hour: "2-digit", minute: "2-digit" })}`;
+    return new Date(iso).toLocaleDateString(locale, { timeZone, day: "numeric", month: "short" });
   }
 
   /** Whole-day pauses end at the next midnight, so show the last day instead. */
@@ -269,6 +264,8 @@ export class HometablePause extends LitElement {
       }
       .seg.wide button {
         flex: 1;
+        padding: 0 4px;
+        white-space: nowrap;
       }
       .choices {
         max-height: 260px;
@@ -300,4 +297,7 @@ export class HometablePause extends LitElement {
   ];
 }
 
-customElements.define("hometable-pause", HometablePause);
+// Already there if the page stayed open while Hometable was upgraded.
+if (!customElements.get("hometable-pause")) {
+  customElements.define("hometable-pause", HometablePause);
+}

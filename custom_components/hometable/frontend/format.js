@@ -7,6 +7,57 @@ export function entityName(hass, entityId) {
   return state?.attributes?.friendly_name || entityId;
 }
 
+/** The entities of an action, trigger or condition, and the areas and devices it names. */
+function namesOf(described, hass) {
+  const entities = (described.entity_ids || []).map((e) => entityName(hass, e));
+  return [...entities, ...(described.names || [])].join(", ");
+}
+
+/** Home Assistant's own name for one of its newer triggers or conditions, e.g. "light.turned_on". */
+function haName(hass, category, type) {
+  const [domain, key] = type.split(".");
+  return key ? hass?.localize?.(`component.${domain}.${category}.${key}.name`) || "" : "";
+}
+
+/** Whether to write times with AM and PM: chosen in the user's profile, or what their language does. */
+export function usesAmPm(locale) {
+  const format = locale?.time_format;
+  if (format === "12" || format === "24") return format === "12";
+  const language = format === "system" ? undefined : locale?.language;
+  return new Date(2023, 0, 1, 22).toLocaleTimeString(language).includes("10");
+}
+
+/** "17:00:00" or "17:00" as "17:00", or as "5:00 PM" for those who read the clock that way. */
+export function clock(text, L) {
+  const [, hour, minute] = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(text) || [];
+  if (!hour) return text;
+  if (!L.ampm) return `${hour.padStart(2, "0")}:${minute}`;
+  return `${hour % 12 || 12}:${minute}\u00a0${hour % 24 < 12 ? "AM" : "PM"}`;
+}
+
+export function clockAt(minute, L) {
+  return clock(minutesToHHMM(minute), L);
+}
+
+/** A mark on a scale of hours: "06:00" or "6 AM". */
+export function hourMark(hour, L) {
+  const text = clockAt((hour % 24) * 60, L);
+  return L.ampm ? text.replace(":00", "") : text;
+}
+
+/** The time of day of a moment, in Home Assistant's time zone. */
+export function clockOf(moment, hass, L) {
+  const options = { timeZone: hass.config.time_zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+  return clock(new Date(moment).toLocaleTimeString("en-GB", options), L);
+}
+
+/** "15. dec. 14:30", in Home Assistant's time zone. */
+export function dayAndTime(moment, hass, L, options = {}) {
+  const locale = L.lang === "da" ? "da-DK" : "en-GB";
+  const day = { timeZone: hass.config.time_zone, day: "numeric", month: "short", ...options };
+  return `${new Date(moment).toLocaleDateString(locale, day)} ${clockOf(moment, hass, L)}`;
+}
+
 export function formatDays(days, L) {
   const set = [...new Set(days)].sort((a, b) => a - b);
   if (set.length === 7) return L.t.everyDay;
@@ -16,7 +67,7 @@ export function formatDays(days, L) {
 }
 
 function sunWord(event, L) {
-  return event === "sunrise" ? L.t.sunrise.toLowerCase() : L.t.sunset.toLowerCase();
+  return L.t.sunEvents[event] || event;
 }
 
 export function formatSun(event, offsetMin, L) {
@@ -57,7 +108,7 @@ function sunCondition(cond, L) {
 
 export function formatPoint(point, hass, L) {
   if (!point) return "";
-  if (point.kind === "fixed") return L.lang === "da" ? `Kl. ${point.at}` : `At ${point.at}`;
+  if (point.kind === "fixed") return L.lang === "da" ? `Kl. ${clock(point.at, L)}` : `At ${clock(point.at, L)}`;
   if (point.kind === "sun") return formatSun(point.event, point.offset_min, L);
   if (point.kind === "entity") {
     const base = L.lang === "da" ? `Tid fra ${entityName(hass, point.entity_id)}` : `Time from ${entityName(hass, point.entity_id)}`;
@@ -71,7 +122,7 @@ export function formatPoint(point, hass, L) {
 /** A point from an editor model ({type: "time"|"sun", ...}) in words. */
 export function formatModelPoint(point, L) {
   if (!point) return "";
-  if (point.type === "time") return L.lang === "da" ? `Kl. ${point.time}` : `At ${point.time}`;
+  if (point.type === "time") return L.lang === "da" ? `Kl. ${clock(point.time, L)}` : `At ${clock(point.time, L)}`;
   return formatSun(point.event, point.offset || 0, L);
 }
 
@@ -101,15 +152,17 @@ export function formatRule(rule, hass, L, withDays = true) {
     case "sun":
     case "entity":
       return formatPoint(rule.start, hass, L) + days;
-    case "block":
-      return `${formatPoint(rule.start, hass, L)} → ${formatPoint(rule.end, hass, L).replace(/^Kl\. /, "kl. ")}${days}`;
+    case "block": {
+      const end = formatPoint(rule.end, hass, L);
+      return `${formatPoint(rule.start, hass, L)} → ${end.slice(0, 1).toLowerCase()}${end.slice(1)}${days}`;
+    }
     case "pattern":
       return patternText(rule.pattern, L) + days;
     case "schedule": {
       const lines = [];
       for (let d = 0; d < 7; d++) {
         const blocks = rule.blocks?.[d] || [];
-        if (blocks.length) lines.push(`${L.days.short[d]} ${blocks.map((b) => `${b.from}–${b.to}`).join(", ")}`);
+        if (blocks.length) lines.push(`${L.days.short[d]} ${blocks.map((b) => `${clock(b.from, L)}–${clock(b.to, L)}`).join(", ")}`);
       }
       return lines.join("\n") || "–";
     }
@@ -120,14 +173,16 @@ export function formatRule(rule, hass, L, withDays = true) {
 
 export function formatCondition(cond, hass, L) {
   const da = L.lang === "da";
-  const name = cond.entity_ids?.length ? cond.entity_ids.map((e) => entityName(hass, e)).join(", ") : "";
+  const name = namesOf(cond, hass);
   switch (cond.type) {
     case "time": {
       const parts = [];
+      // A time, or a helper that holds one.
+      const [after, before] = [cond.after, cond.before].map((at) => at && clock(entityName(hass, at), L));
       if (cond.weekdays) parts.push(formatDays(cond.weekdays, L).toLowerCase());
-      if (cond.after && cond.before) parts.push(da ? `mellem ${cond.after} og ${cond.before}` : `between ${cond.after} and ${cond.before}`);
-      else if (cond.after) parts.push(da ? `efter ${cond.after}` : `after ${cond.after}`);
-      else if (cond.before) parts.push(da ? `før ${cond.before}` : `before ${cond.before}`);
+      if (after && before) parts.push(da ? `mellem ${after} og ${before}` : `between ${after} and ${before}`);
+      else if (after) parts.push(da ? `efter ${after}` : `after ${after}`);
+      else if (before) parts.push(da ? `før ${before}` : `before ${before}`);
       return parts.join(", ") || (da ? "et tidsrum" : "a time window");
     }
     case "numeric_state":
@@ -151,8 +206,13 @@ export function formatCondition(cond, hass, L) {
       return da ? "betingelserne inde i handlingerne er opfyldt" : "the conditions inside the actions are met";
     case "not":
       return da ? "en betingelse ikke er opfyldt" : "a condition is not met";
-    default:
+    case "device":
+      return da ? `${name || "en enhed"} har en bestemt tilstand` : `${name || "a device"} has a certain state`;
+    default: {
+      const own = haName(hass, "conditions", cond.type);
+      if (own) return `${own[0].toLowerCase()}${own.slice(1)}${name ? `: ${name}` : ""}`;
       return da ? `betingelsen "${cond.type}" er opfyldt` : `the "${cond.type}" condition is met`;
+    }
   }
 }
 
@@ -178,8 +238,8 @@ const VERBS = {
 export function formatAction(action, hass, L) {
   const [domain, verb] = action.action.split(".");
   const verbs = VERBS[L.lang];
-  const names = (action.entity_ids || []).map((e) => entityName(hass, e)).join(", ");
-  if (domain === "notify") return L.lang === "da" ? "Send en besked" : "Send a notification";
+  const names = namesOf(action, hass);
+  if (domain === "notify" || verb === "notify") return L.lang === "da" ? "Send en besked" : "Send a notification";
   if (domain === "script" && verb !== "turn_on") return `${verbs["script.turn_on"]} ${entityName(hass, action.action)}`;
   const word = verbs[action.action] || verbs[verb];
   if (word) return names ? `${word} ${names}` : `${word} (${domain})`;
@@ -188,7 +248,7 @@ export function formatAction(action, hass, L) {
 
 export function formatEventTrigger(trigger, hass, L) {
   const da = L.lang === "da";
-  const name = trigger.entity_ids?.length ? trigger.entity_ids.map((e) => entityName(hass, e)).join(", ") : "";
+  const name = namesOf(trigger, hass);
   switch (trigger.type) {
     case "state":
       if (trigger.to !== undefined) return da ? `Når ${name} skifter til ${trigger.to}` : `When ${name} changes to ${trigger.to}`;
@@ -209,7 +269,9 @@ export function formatEventTrigger(trigger, hass, L) {
     case "mqtt":
       return da ? `Ved MQTT-besked på ${trigger.topic ?? "?"}` : `On an MQTT message on ${trigger.topic ?? "?"}`;
     case "device":
-      return da ? "Når en enhed melder noget" : "When a device reports something";
+      return da ? `Når ${name || "en enhed"} melder noget` : `When ${name || "a device"} reports something`;
+    case "time":
+      return da ? "På et beregnet tidspunkt" : "At a calculated time";
     case "webhook":
       return da ? "Når en webhook kaldes" : "When a webhook is called";
     case "calendar":
@@ -220,8 +282,11 @@ export function formatEventTrigger(trigger, hass, L) {
       return da ? "Når et tag scannes" : "When a tag is scanned";
     case "conversation":
       return da ? "Når du siger en bestemt sætning" : "When you say a certain sentence";
-    default:
+    default: {
+      const own = haName(hass, "triggers", trigger.type);
+      if (own) return name ? `${own}: ${name}` : own;
       return da ? `Ved ${trigger.type}` : `On ${trigger.type}`;
+    }
   }
 }
 
@@ -237,8 +302,8 @@ export function formatConflict(conflict, hass, L) {
   const devices = joinNames(conflict.entity_ids.map((e) => entityName(hass, e)), L);
   const point = conflict.end_min - conflict.start_min <= 1;
   const when = point
-    ? `${da ? "kl." : "at"} ${minutesToHHMM(conflict.start_min)}`
-    : `${minutesToHHMM(conflict.start_min)}–${minutesToHHMM(conflict.end_min)}`;
+    ? `${da ? "kl." : "at"} ${clockAt(conflict.start_min, L)}`
+    : `${clockAt(conflict.start_min, L)}–${clockAt(conflict.end_min, L)}`;
   const day = new Date(`${conflict.date}T12:00:00`).toLocaleDateString(da ? "da-DK" : "en-GB", { weekday: "long" });
   const span = conflict.dates > 1 ? (da ? `${conflict.dates} dage` : `${conflict.dates} days`) : day;
   const verb = da ? "styres også af" : conflict.entity_ids.length === 1 ? "is also set by" : "are also set by";
@@ -306,12 +371,9 @@ export function weekdayIndex(date) {
   return (date.getDay() + 6) % 7;
 }
 
-export function formatRelative(iso, L) {
-  if (!iso) return L.t.never;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return L.t.never;
-  const locale = L.lang === "da" ? "da-DK" : "en-GB";
-  return date.toLocaleString(locale, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export function formatLastRun(iso, hass, L) {
+  if (!iso || Number.isNaN(Date.parse(iso))) return L.t.never;
+  return dayAndTime(iso, hass, L, { weekday: "short" });
 }
 
 // One palette for the whole frontend. The hues are spread evenly round the

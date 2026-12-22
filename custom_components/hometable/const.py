@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "hometable"
-VERSION: Final = "0.5.1"
 
 PANEL_URL_PATH: Final = "hometable"
 PANEL_COMPONENT_NAME: Final = "hometable-panel"
@@ -32,6 +31,30 @@ SCHEDULE_WEEKDAYS: Final = (
     "saturday",
     "sunday",
 )
+
+# Sun events that can be placed on the timeline: the astral function that finds
+# them and, for those before sunrise and after sunset, how many degrees below the
+# horizon the sun is. The angles are those of Home Assistant's own sun triggers.
+SUN_EVENTS: Final[dict[str, tuple[str, float | None]]] = {
+    "sunrise": ("sunrise", None),
+    "sunset": ("sunset", None),
+    "noon": ("noon", None),
+    "midnight": ("midnight", None),
+    "dawn": ("dawn", 6),
+    "dawn_nautical": ("dawn", 12),
+    "dawn_astronomical": ("dawn", 18),
+    "dusk": ("dusk", 6),
+    "dusk_nautical": ("dusk", 12),
+    "dusk_astronomical": ("dusk", 18),
+    "blue_hour_started_morning": ("dawn", 6),
+    "blue_hour_started_evening": ("dusk", 4),
+    "blue_hour_ended_morning": ("dawn", 4),
+    "blue_hour_ended_evening": ("dusk", 6),
+    "golden_hour_started_morning": ("dawn", 4),
+    "golden_hour_started_evening": ("dusk", -6),
+    "golden_hour_ended_morning": ("dawn", -6),
+    "golden_hour_ended_evening": ("dusk", 4),
+}
 
 MAX_DAYS: Final = 14
 # How far from today the panel may ask for a timeline.

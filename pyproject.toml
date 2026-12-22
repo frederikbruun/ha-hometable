@@ -1,7 +1,10 @@
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_default_fixture_loop_scope = "function"
+# Home Assistant puts its own httpx in place, and must do so before respx imports it.
+addopts = "-p no:respx"
 
 [tool.ruff]
 line-length = 100

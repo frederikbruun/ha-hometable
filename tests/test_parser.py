@@ -349,3 +349,152 @@ def test_sun_condition_keeps_offsets():
         "after_offset": "00:30:00",
         "before": "sunset",
     }
+
+
+# --- the triggers, conditions and targets Home Assistant's editor makes since 2026
+
+
+def test_sun_triggers_from_the_current_editor():
+    """Regression: "sun.sunset" was listed as an event instead of on the timeline."""
+    parsed = p(
+        """
+        triggers:
+          - trigger: sun.sunset
+            options: {offset: {days: 0, hours: 0, minutes: -20, seconds: 0}}
+          - trigger: sun.sunrise
+            options: {offset: {days: 0, hours: 0, minutes: 15, seconds: 0}, offset_type: before}
+          - trigger: sun.solar_noon
+          - trigger: sun.dawn
+            options: {type: nautical}
+          - trigger: sun
+            options: {event: sunset, offset: "00:30:00"}
+        actions: []
+        """
+    )
+    assert [(r.start.event, r.start.offset) for r in parsed.rules] == [
+        ("sunset", timedelta(minutes=-20)),
+        ("sunrise", timedelta(minutes=-15)),
+        ("noon", timedelta(0)),
+        ("dawn_nautical", timedelta(0)),
+        ("sunset", timedelta(minutes=30)),
+    ]
+    assert parsed.event_triggers == []
+
+
+def test_golden_hour_happens_twice_unless_one_is_chosen():
+    both = p("triggers: [{trigger: sun.golden_hour_started}]\nactions: []")
+    assert [r.start.event for r in both.rules] == [
+        "golden_hour_started_morning", "golden_hour_started_evening",
+    ]
+    one = p("triggers: [{trigger: sun.golden_hour_started, options: {period: evening}}]\nactions: []")
+    assert [r.start.event for r in one.rules] == ["golden_hour_started_evening"]
+
+
+def test_sun_triggers_without_a_time_are_events():
+    parsed = p(
+        """
+        triggers:
+          - trigger: sun.elevation_crossed_threshold
+          - trigger: sun.midnight_sun_started
+        actions: []
+        """
+    )
+    assert parsed.rules == []
+    assert [t["type"] for t in parsed.event_triggers] == [
+        "sun.elevation_crossed_threshold", "sun.midnight_sun_started",
+    ]
+
+
+def test_newer_triggers_and_conditions_keep_their_target():
+    parsed = p(
+        """
+        triggers:
+          - trigger: light.turned_on
+            target: {entity_id: light.bed, area_id: bedroom}
+            options: {behavior: each}
+        conditions:
+          - condition: light.is_on
+            target: {entity_id: [light.hall]}
+        actions: []
+        """
+    )
+    assert parsed.event_triggers == [
+        {"type": "light.turned_on", "entity_ids": ["light.bed"], "refs": {"area_id": ["bedroom"]}}
+    ]
+    assert parsed.conditions == [{"type": "light.is_on", "entity_ids": ["light.hall"]}]
+
+
+def test_short_form_of_combined_conditions():
+    parsed = p(
+        """
+        triggers: [{trigger: time, at: "07:00"}]
+        conditions:
+          - and:
+              - {condition: time, weekday: [sat, sun]}
+          - or:
+              - {condition: state, entity_id: person.fred, state: home}
+              - {condition: state, entity_id: person.anna, state: home}
+        actions: []
+        """
+    )
+    assert parsed.rules[0].weekdays == frozenset({5, 6})
+    assert [c["type"] for c in parsed.conditions] == ["or"]
+
+
+def test_actions_on_areas_devices_and_labels():
+    parsed = p(
+        """
+        triggers: [{trigger: time, at: "22:00"}]
+        actions:
+          - action: light.turn_off
+            target: {area_id: living_room, label_id: [night]}
+          - action: light.turn_off
+            target: {entity_id: light.hall}
+          - action: "{{ my_action }}"
+        """
+    )
+    assert parsed.actions == [
+        {
+            "action": "light.turn_off",
+            "entity_ids": [],
+            "refs": {"area_id": ["living_room"], "label_id": ["night"]},
+        },
+        {"action": "light.turn_off", "entity_ids": ["light.hall"]},
+    ]
+    assert parsed.entities == ["light.hall"]
+    assert parsed.refs == [("light", {"area_id": ["living_room"], "label_id": ["night"]})]
+
+
+def test_device_actions():
+    parsed = p(
+        """
+        triggers: [{trigger: time, at: "22:00"}]
+        actions:
+          - {device_id: d1, domain: light, type: turn_off, entity_id: 0123456789abcdef0123456789abcdef}
+          - {device_id: d2, domain: cover, type: close, entity_id: cover.bedroom}
+          - {device_id: d3, domain: mobile_app, type: notify, message: Goodnight}
+          - {condition: device, device_id: d4, domain: light, type: is_on}
+        """
+    )
+    assert parsed.actions == [
+        {
+            "action": "light.turn_off",
+            "entity_ids": [],
+            "refs": {"registry_id": ["0123456789abcdef0123456789abcdef"]},
+        },
+        {"action": "cover.close_cover", "entity_ids": ["cover.bedroom"]},
+        {"action": "mobile_app.notify", "entity_ids": [], "refs": {"device_id": ["d3"]}},
+    ]
+    assert parsed.conditional
+
+
+def test_several_entities_in_one_text():
+    parsed = p(
+        """
+        trigger: {platform: time, at: "22:00"}
+        action:
+          service: light.turn_off
+          entity_id: light.hall, light.bed
+        """
+    )
+    assert parsed.actions == [{"action": "light.turn_off", "entity_ids": ["light.hall", "light.bed"]}]

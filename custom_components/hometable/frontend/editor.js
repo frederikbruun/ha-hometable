@@ -4,9 +4,12 @@ import { LitElement, html, css, nothing } from "./lit.js";
 import { tokens, daylight, sheet } from "./styles.js";
 import {
   categoryForDomain,
+  clock,
+  clockAt,
   entityName,
   formatSun,
   hhmmToMinutes,
+  hourMark,
   minutesToHHMM,
   COLORS,
   SUN_COLORS,
@@ -136,7 +139,9 @@ class HometableEditor extends LitElement {
   }
 
   firstUpdated() {
-    if (!this._m.id) this.renderRoot.querySelector("#tp-name")?.focus();
+    // Not on a phone, where the keyboard would cover the schedule just drawn.
+    const mouse = window.matchMedia("(pointer: fine)").matches;
+    if (!this._m.id && mouse) this.renderRoot.querySelector("#tp-name")?.focus();
   }
 
   get t() {
@@ -488,8 +493,8 @@ class HometableEditor extends LitElement {
     const spans = end === null ? [] : overnight ? [[start, 1440], [0, end]] : [[start, end]];
     const describe = (point) =>
       point.type === "time"
-        ? point.time
-        : `${formatSun(point.event, point.offset, this.L)} (${minutesToHHMM(this._pointMinutes(point))})`;
+        ? clock(point.time, this.L)
+        : `${formatSun(point.event, point.offset, this.L)} (${clockAt(this._pointMinutes(point), this.L)})`;
     return html`<div class="card preview" style="--c:${cat.color}">
       <div class="phead">
         <span class="cat" style=${catStyle(cat.color)}><ha-icon icon=${cat.icon}></ha-icon></span>
@@ -510,7 +515,7 @@ class HometableEditor extends LitElement {
           ? (m.steps || []).map((step) => html`<div class="pstep" style="left:${pct(this._pointMinutes(step.at))}"></div>`)
           : nothing}
       </div>
-      <div class="phours tnum" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>00:00</span></div>
+      <div class="phours tnum" aria-hidden="true">${[0, 6, 12, 18, 24].map((h) => html`<span>${hourMark(h, this.L)}</span>`)}</div>
     </div>`;
   }
 
@@ -1023,7 +1028,7 @@ class HometableEditor extends LitElement {
         cursor: pointer;
       }
       .timeinput {
-        width: 120px;
+        min-width: 120px; /* wider where the browser writes AM or PM */
         text-align: center;
       }
       .offsetrow .offset {

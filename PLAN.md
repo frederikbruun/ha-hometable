@@ -371,7 +371,7 @@ v0.5.0
   9. afstemningen venter på `async_at_started`;
   10. sol-trin tjekkes mod rigtige soltider, når tidsplanen gemmes.
 - **Mindre review-fund, også rettet:** for mange pauser afvises (de smides ikke væk); utilgængelige automationer ved pausens slut håndteres; mål, der ikke er automationer, afvises; kortets dobbelte løkke er fjernet; skabeloner og lysstyrke 0 håndteres i konverteringen; ferie-banneret bruger HA's tidszone; editorens konflikttjek springer pauserede automationer over.
-- **Åbent:** pause-arkets standarddatoer bruger browserens tidszone; editorens konflikttjek ser ikke på trin; Scheduler `end_conditions` konverteres ikke; ferietilstand kan ikke fravælges for enkelte automationer.
+- **Åbent:** editorens konflikttjek ser ikke på trin; Scheduler `end_conditions` konverteres ikke; ferietilstand kan ikke fravælges for enkelte automationer.
 - Testet mod HA 2026.2 og 2026.10 (Python 3.14).
 
 ## v0.5.1: farver og ikon (15. dec. 2026)
@@ -381,3 +381,34 @@ v0.5.0
 - **Baggrund:** lys gråhvid (#F4F6F8) med neutrale grå spor.
 - **Ikon:** det polerede hus (hus-omrids med to spor og nu-markør) på indigoblå. Sidemenuen bruger `mdi:home-clock-outline`. Alternativerne ligger i `docs/brand/alternatives`, og `docs/brand/render.py` laver PNG'erne.
 - Prøvet og fravalgt undervejs: egen identitet med ny skrift ("køreplan"), afdæmpede støvede farver og døgnur-ikon.
+
+## v0.6.0: klar til launch (22. dec. 2026)
+
+Hele projektet er gennemgået og prøvet i rigtige udgaver af Home Assistant: 2024.10 (den ældste, vi lover), 2026.10 og 2026.12.3. Hver fejl er genskabt først og derefter rettet.
+
+**Ville have ramt nye brugere:**
+- **Sol-automationer manglede på tidslinjen.** Home Assistants editor laver nu `sun.sunset` med venner i stedet for den gamle `sun`-trigger. De endte under "Reagerer på hændelser". Nu forstås solopgang, solnedgang, daggry, skumring, solmiddag, solmidnat, den blå og den gyldne time (tiderne er sammenlignet med HA's egne triggere fire steder i verden).
+- **"Konfigurationsfejl" på kortet.** Årsagen var ikke, at kortet var langsomt, men at det kom *for tidligt*: før HA 2026.11 blev det hentet samtidig med HA's egen app, som sætter sit eget register over elementer op undervejs. Kom kortet først, kendte dashboardet det ikke. `card-loader.js` venter nu på appen.
+- **Panel og kort kunne gå i stykker efter en opdatering.** Kun den første fil havde version i adressen, så browseren blandede nye og gamle filer. Nu ligger filerne i en mappe, der er navngivet efter deres indhold.
+- **Kortet manglede i listen lige efter installationen.** En side, der allerede er åben, henter først kortet, når den genindlæses. Nu tager panelet kortet med, så det er klar, når man har kigget i Hometable.
+- **"Kørte ikke" ved tidsplaner, der lige var lavet.** En rød prik kræver nu, at logbogen går så langt tilbage, og at automationen fandtes med de samme tider (`runs.py`).
+- **CI på main var rød** fra 21. dec., fordi en ny `habluetooth` slap ind. Testene bruger nu HA's egen testpakke (`pytest-homeassistant`) med HA's egne versioner. Den gamle pakke er ikke opdateret siden HA 2026.10.
+
+**Pause og ferie:**
+- En automation med `initial_state: true` kørte igen efter en genstart midt i ferien. Nu slås den fra igen.
+- En tidsplan, der blev lavet midt i ferien, stod som "På pause", men kørte indtil næste genstart. Nu er den på pause med det samme som resten, og man kan genoptage den.
+- Tænder man selv en automation under en pause, er den ude af pausen. Før stod der "På pause", mens den kørte.
+- Slår man Hometable fra under en pause, tændes automationerne igen.
+- Én enhed, der ikke svarer, stopper ikke længere resten i at blive sat til standard, og den blokerer ikke for at gemme.
+
+**Overblik:**
+- Handlinger på områder, enheder, etager og labels vises med navn og tæller med i konflikttjekket (`targets.py`). "Enhed"-handlinger læses også. Nye triggere og betingelser vises med HA's egne navne.
+- Kortet reagerer med det samme, når en automation slås til eller fra, er klar igen lige efter en genstart, viser kun næste gang for det, der kører hver time, og respekterer brugerens rettigheder.
+- Tider skrives som i resten af Home Assistant: 17:00 eller 5:00 PM efter brugerens profil. Engelsk er AM/PM som standard, så det ville have ramt de fleste uden for Europa.
+- Tastatur og skærmlæser: det bag et åbent ark kan ikke nås, og pause og indstillinger får fokus som de andre.
+- README: knapper til HACS og opsætning, logoet virker i HACS, og der står, hvordan man fjerner Hometable igen. Billederne er taget om på engelsk fra et demohjem, for på de gamle stod der "kørte ikke" ved det meste (fejlen ovenfor). Der er skabeloner til issues.
+- Når man scroller, ligger tidslinjens markør ikke længere oven på timeskalaen, og klokkeslættet i editoren bliver ikke klippet af med AM/PM.
+
+**Åbent:**
+- Automationer, der starter på en planlægger-hjælper (`schedule.block_started`), står under "Reagerer på hændelser", selv om tiden er kendt.
+- Fra før: editorens konflikttjek ser ikke på trin; Scheduler `end_conditions` konverteres ikke; ferietilstand kan ikke fravælges for enkelte automationer på forhånd; HACS default er ikke søgt endnu.

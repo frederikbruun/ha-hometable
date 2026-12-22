@@ -1,14 +1,18 @@
 """Data for the Lovelace card, which every logged-in user may see.
 
-Only names, icons and times go out, unless an admin has allowed the card to
-show what each event does. Conditions and automation configs never do.
+Only names, icons and times go out, and only for entities the user may see,
+unless an admin has allowed the card to show what each event does. Conditions
+and automation configs never do.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
+from itertools import zip_longest
 from typing import Any
 
+from homeassistant.auth.models import User
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -60,12 +64,15 @@ def _does(item: dict[str, Any], phase: str, step: int | None) -> list[dict[str, 
 
 
 def build_card(
-    hass: HomeAssistant, areas: list[str] | None = None, keys: list[str] | None = None
+    hass: HomeAssistant,
+    user: User,
+    areas: list[str] | None = None,
+    keys: list[str] | None = None,
 ) -> dict[str, Any]:
     details = card_details_allowed(hass)
-    today = dt_util.now().date()
     now = dt_util.now()
-    overview = build_overview(hass, today, 2)
+    today = now.date()
+    overview = build_overview(hass, today, 2, conflicts=False)
     items = []
     events = []
     running = []
@@ -75,6 +82,8 @@ def build_card(
         if areas and item.get("area_id") not in areas:
             continue
         if keys and item["key"] not in keys:
+            continue
+        if not user.permissions.check_entity(item["entity_id"], POLICY_READ):
             continue
         domain = _domain(item)
         base = {"key": item["key"], "name": item["name"], "icon": item.get("icon"), "domain": domain}
@@ -89,6 +98,7 @@ def build_card(
 
         spans = []
         blocks = []
+        repeats = False
         for occ in item["occurrences"]:
             if occ.get("paused"):
                 continue
@@ -97,27 +107,31 @@ def build_card(
                 spans.append({"start_min": occ["start_min"], "end_min": occ.get("end_min")})
             if kind == "band":
                 continue
-            if kind == "step":
-                events.append(event(_at(occ["date"], occ["start_min"]), "step", occ.get("step")))
-            elif occ.get("end_min") is not None:
-                blocks.append(occ)
-                if not occ.get("continued"):
-                    events.append(event(_at(occ["date"], occ["start_min"]), "start", until=None))
-                if not occ.get("continues"):
-                    events.append(event(_at(occ["date"], occ["end_min"]), "end"))
+            at = _at(occ["date"], occ["start_min"])
+            if kind == "pattern":
+                # Only the next time: something that runs every hour would fill the whole card.
+                if at >= now and not repeats:
+                    repeats = True
+                    events.append(event(at, "point"))
+            elif kind == "step":
+                events.append(event(at, "step", occ.get("step")))
+            elif occ.get("end_min") is None:
+                events.append(event(at, "point"))
             else:
-                events.append(event(_at(occ["date"], occ["start_min"]), "point"))
-        # A block that runs past midnight is two segments; its end is the second one's.
+                blocks.append(occ)
         blocks.sort(key=lambda o: (o["date"], o["start_min"]))
-        for index, occ in enumerate(blocks):
-            end = _at(occ["date"], occ["end_min"])
-            if occ.get("continues") and index + 1 < len(blocks) and blocks[index + 1].get("continued"):
-                end = _at(blocks[index + 1]["date"], blocks[index + 1]["end_min"])
-            for e in events:
-                if e["phase"] == "start" and e["key"] == item["key"] and e["at"] == _at(occ["date"], occ["start_min"]):
-                    e["until"] = end
-            if _at(occ["date"], occ["start_min"]) <= now < _at(occ["date"], occ["end_min"]):
-                running.append(event(_at(occ["date"], occ["start_min"]), "start", until=end))
+        for occ, following in zip_longest(blocks, blocks[1:]):
+            start, stop = _at(occ["date"], occ["start_min"]), _at(occ["date"], occ["end_min"])
+            until = stop
+            # A block that runs past midnight is two segments; its end is the second one's.
+            if occ.get("continues") and following is not None and following.get("continued"):
+                until = _at(following["date"], following["end_min"])
+            if not occ.get("continued"):
+                events.append(event(start, "start", until=until))
+            if not occ.get("continues"):
+                events.append(event(stop, "end"))
+            if start <= now < stop:
+                running.append(event(start, "start", until=until))
         items.append({**base, "spans": spans})
 
     events.sort(key=lambda e: e["at"])

@@ -3,7 +3,7 @@
 // decides how much it may show.
 
 import { LitElement, html, css, nothing } from "./lit.js";
-import { COLORS, categoryForDomain, catStyle, entityName } from "./format.js";
+import { COLORS, categoryForDomain, catStyle, entityName, usesAmPm } from "./format.js";
 
 const STRINGS = {
   da: {
@@ -18,6 +18,7 @@ const STRINGS = {
     inMin: (n) => `om ${n} min`,
     inHours: (h, m) => (m ? `om ${h} t ${m} min` : `om ${h} t`),
     phase: { start: "starter", end: "slutter", step: "skifter", point: "" },
+    percent: (n) => `${n} %`,
     on: "tænd",
     off: "sluk",
     open: "åbn",
@@ -25,6 +26,7 @@ const STRINGS = {
     activate: "aktivér",
     loadError: "Hometable kunne ikke hente dagens tidsplaner.",
     notSetUp: "Hometable er ikke sat op endnu.",
+    starting: "Home Assistant starter …",
     // editor
     fTitle: "Titel",
     fAreas: "Kun disse områder",
@@ -46,6 +48,7 @@ const STRINGS = {
     inMin: (n) => `in ${n} min`,
     inHours: (h, m) => (m ? `in ${h} h ${m} min` : `in ${h} h`),
     phase: { start: "starts", end: "ends", step: "changes", point: "" },
+    percent: (n) => `${n}%`,
     on: "on",
     off: "off",
     open: "open",
@@ -53,6 +56,7 @@ const STRINGS = {
     activate: "activate",
     loadError: "Hometable couldn't load today's schedules.",
     notSetUp: "Hometable isn't set up yet.",
+    starting: "Home Assistant is starting …",
     fTitle: "Title",
     fAreas: "Only these areas",
     fEntities: "Only these automations",
@@ -102,6 +106,7 @@ class HometableCard extends LitElement {
     this._config = { count: 4, show_timeline: true, show_running: true, ...config };
     this._data = undefined;
     this._fetched = 0;
+    this._seq = (this._seq || 0) + 1; // an answer to the old settings is no longer wanted
   }
 
   getCardSize() {
@@ -110,19 +115,40 @@ class HometableCard extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this._timer = setInterval(() => {
+    this._onTick = () => {
       this._tick = Date.now();
-      if (Date.now() - this._fetched > REFRESH_MS || this._dayChanged()) this._fetch();
-    }, TICK_MS);
+      if (this._error || Date.now() - this._fetched > REFRESH_MS || this._dayChanged()) this._fetch();
+    };
+    this._onVisible = () => document.visibilityState === "visible" && this._onTick();
+    this._timer = setInterval(this._onTick, TICK_MS);
+    document.addEventListener("visibilitychange", this._onVisible);
+    if (this._fetched) this._onTick(); // back on screen, perhaps after a long time
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     clearInterval(this._timer);
+    clearTimeout(this._soon);
+    document.removeEventListener("visibilitychange", this._onVisible);
   }
 
-  updated(changed) {
-    if (changed.has("hass") && this.hass && !this._fetched) this._fetch();
+  // Home Assistant sends a new hass object on every state change in the house. The
+  // card is drawn from its own data, so it only acts on the few that matter to it.
+  shouldUpdate(changed) {
+    const old = changed.get("hass");
+    if (!old || !this.hass) return true;
+    const back = old.connected !== this.hass.connected || old.config?.state !== this.hass.config?.state;
+    const switched = (this._automations || []).some((id) => old.states[id]?.state !== this.hass.states[id]?.state);
+    if (back || switched) {
+      // A vacation switches many automations at once, so wait until they are done.
+      clearTimeout(this._soon);
+      this._soon = setTimeout(() => this._fetch(), back ? 0 : 500);
+    }
+    return changed.size > 1 || back || old.locale !== this.hass.locale;
+  }
+
+  updated() {
+    if (this.hass && !this._fetched) this._fetch();
   }
 
   _dayChanged() {
@@ -134,26 +160,31 @@ class HometableCard extends LitElement {
   }
 
   async _fetch() {
-    if (!this.hass || this._loading) return;
-    this._loading = true;
+    // While the connection is down, what is on the card is the best there is.
+    if (!this.hass?.connected) return;
+    const seq = (this._seq = (this._seq || 0) + 1);
     this._fetched = Date.now();
+    this._automations = Object.keys(this.hass.states).filter((id) => id.startsWith("automation."));
+    const msg = { type: "hometable/card" };
+    if (this._config.areas?.length) msg.areas = this._config.areas;
+    if (this._config.entities?.length) msg.keys = this._config.entities;
     try {
-      const msg = { type: "hometable/card" };
-      if (this._config.areas?.length) msg.areas = this._config.areas;
-      if (this._config.entities?.length) msg.keys = this._config.entities;
-      this._data = await this.hass.callWS(msg);
+      const data = await this.hass.callWS(msg);
+      if (seq !== this._seq) return;
+      this._data = data;
       this._error = undefined;
     } catch (err) {
+      if (seq !== this._seq) return;
       this._error = err?.code === "unknown_command" ? "notSetUp" : "loadError";
-    } finally {
-      this._loading = false;
     }
   }
 
-  _clock(iso) {
-    return new Date(iso).toLocaleTimeString(this.hass.language?.startsWith("da") ? "da-DK" : "en-GB", {
+  _clock(moment) {
+    const ampm = usesAmPm(this.hass.locale);
+    const locale = ampm ? "en-US" : this.hass.language?.startsWith("da") ? "da-DK" : "en-GB";
+    return new Date(moment).toLocaleTimeString(locale, {
       timeZone: this.hass.config.time_zone,
-      hour: "2-digit",
+      hour: ampm ? "numeric" : "2-digit",
       minute: "2-digit",
     });
   }
@@ -179,15 +210,15 @@ class HometableCard extends LitElement {
         if (d.action && typeof d.action === "object") {
           const a = d.action;
           const word =
-            a.type === "on" && a.brightness ? `${s.on} ${a.brightness} %`
-            : a.type === "position" ? `${a.position} %`
+            a.type === "on" && a.brightness ? `${s.on} ${s.percent(a.brightness)}`
+            : a.type === "position" ? s.percent(a.position)
             : a.type === "temperature" ? `${a.temperature}°`
             : s[a.type] || "";
           return `${entityName(this.hass, d.entity_id)} ${word}`.trim();
         }
         const verb = (d.action || "").split(".")[1] || "";
         const word = verb === "turn_on" ? s.on : verb === "turn_off" ? s.off : verb.replace(/_/g, " ");
-        const names = (d.entity_ids || []).map((e) => entityName(this.hass, e)).join(", ");
+        const names = [...(d.entity_ids || []).map((e) => entityName(this.hass, e)), ...(d.names || [])].join(", ");
         return `${names} ${word}`.trim();
       })
       .filter(Boolean)
@@ -207,6 +238,7 @@ class HometableCard extends LitElement {
     const ss = minutes(d.sun?.sunset);
     const style = sr != null && ss != null ? `--sr:${pct(sr)};--ss:${pct(ss)}` : "";
     const now = this._nowMinute();
+    const hours = usesAmPm(this.hass.locale) ? ["12 AM", "6 AM", "12 PM", "6 PM", "12 AM"] : ["00", "06", "12", "18", "24"];
     return html`<div class="day" style=${style} aria-hidden="true">
         <div class="track">
           ${d.items.flatMap((item) =>
@@ -219,7 +251,7 @@ class HometableCard extends LitElement {
           <span class="past" style="width:${pct(now)}"></span>
           <span class="now" style="left:${pct(now)}"></span>
         </div>
-        <div class="hours"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+        <div class="hours">${hours.map((hour) => html`<span>${hour}</span>`)}</div>
       </div>`;
   }
 
@@ -244,18 +276,14 @@ class HometableCard extends LitElement {
     const s = strings(this.hass);
     const d = this._data;
     const title = this._config.title ?? s.title;
-    const clock = new Date().toLocaleTimeString(this.hass.language?.startsWith("da") ? "da-DK" : "en-GB", {
-      timeZone: this.hass.config.time_zone,
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const problem = this._error && (this.hass.config.state === "RUNNING" ? s[this._error] : s.starting);
     return html`<ha-card>
       <div class="head">
         <span class="title">${title}</span>
-        <span class="clock">${clock}</span>
+        <span class="clock">${this._clock(Date.now())}</span>
       </div>
-      ${this._error ? html`<p class="empty">${s[this._error]}</p>` : nothing}
-      ${d && !this._error
+      ${problem ? html`<p class="empty" role="status">${problem}</p>` : nothing}
+      ${d && !problem
         ? html`
             ${this._config.show_timeline ? this._renderTimeline() : nothing}
             ${this._config.show_running && d.running.length
@@ -397,7 +425,8 @@ class HometableCard extends LitElement {
       flex: none;
       font-size: 13px;
       font-variant-numeric: tabular-nums;
-      color: var(--primary-color);
+      /* The theme's color, darkened (or lightened, in dark themes) enough to read. */
+      color: color-mix(in srgb, var(--primary-color) 65%, var(--primary-text-color));
     }
     .empty {
       margin: 4px 0 0;

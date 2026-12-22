@@ -9,15 +9,19 @@ so it can be unit tested with plain YAML fixtures. Both the old syntax
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import time, timedelta
+from itertools import islice
 from typing import Any
 
-from .const import WEEKDAYS
+from .const import SUN_EVENTS, WEEKDAYS
 
 ALL_DAYS: frozenset[int] = frozenset(range(7))
 _TIME_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*\Z")
 _ENTITY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
+_REGISTRY_ID_RE = re.compile(r"^[0-9a-f]{32}\Z")
+_REF_KEYS = ("area_id", "device_id", "floor_id", "label_id")
 _MAX_ACTIONS = 8
 _MAX_DEPTH = 6
 _MAX_ENTITIES = 50
@@ -120,7 +124,36 @@ def is_entity_id(value: Any) -> bool:
 
 
 def _entity_ids(value: Any) -> list[str]:
-    return [v for v in as_list(value) if is_entity_id(v)]
+    """Entity ids from a list, a single one, or "light.a, light.b" as in older YAML."""
+    texts = [v for v in as_list(value) if isinstance(v, str)]
+    return [e for text in texts for part in text.split(",") if is_entity_id(e := part.strip())]
+
+
+def _refs(target: Any) -> dict[str, Any]:
+    """The areas, devices, floors and labels in a target; overview.py looks them up."""
+    if not isinstance(target, dict):
+        return {}
+    refs: dict[str, Any] = {}
+    for key in _REF_KEYS:
+        ids = [v for v in as_list(target.get(key)) if isinstance(v, str) and "{" not in v]
+        if ids:
+            refs[key] = ids
+    if refs and isinstance(target.get("exclude"), dict):
+        refs["exclude"] = target["exclude"]
+    return refs
+
+
+def _settings(conf: dict[str, Any]) -> dict[str, Any]:
+    """A trigger or condition with its options and target beside the other keys.
+
+    The newer ones, such as ``light.turned_on``, keep them in ``options`` and ``target``.
+    """
+    options, target = conf.get("options"), conf.get("target")
+    return {
+        **conf,
+        **(options if isinstance(options, dict) else {}),
+        **(target if isinstance(target, dict) else {}),
+    }
 
 
 def _enabled(conf: Any) -> bool:
@@ -213,6 +246,8 @@ class ParsedAutomation:
     conditions: list[dict[str, Any]] = field(default_factory=list)
     actions: list[dict[str, Any]] = field(default_factory=list)
     entities: list[str] = field(default_factory=list)
+    # Service domain and the areas, devices, floors or labels it is called on.
+    refs: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     weekdays: frozenset[int] = ALL_DAYS
     windows: list[TimeWindow] = field(default_factory=list)
     conditional: bool = False
@@ -300,12 +335,36 @@ def _parse_time_trigger(trigger: dict[str, Any]) -> list[TimeRule] | None:
     return rules or None
 
 
+def _parse_sun_trigger(kind: str, options: dict[str, Any]) -> list[TimeRule] | None:
+    """``sun.sunset`` and its like, which Home Assistant's editor makes since 2026."""
+    offset = parse_offset(options.get("offset"))
+    if offset is None:
+        return None
+    if options.get("offset_type") == "before":  # until 2026.10: a direction beside the offset
+        offset = -offset
+    kind = kind.removeprefix("solar_")
+    if kind in ("dawn", "dusk"):
+        twilight = options.get("type", "civil")
+        events = [kind if twilight == "civil" else f"{kind}_{twilight}"]
+    elif "_hour_" in kind:
+        period = options.get("period", "any")
+        events = [f"{kind}_{part}" for part in ("morning", "evening") if period in ("any", part)]
+    else:
+        events = [kind]
+    if not events or any(event not in SUN_EVENTS for event in events):
+        return None  # e.g. the sun reaching a certain height
+    return [TimeRule("sun", start=TimePoint("sun", event=e, offset=offset)) for e in events]
+
+
 def _parse_trigger(trigger: dict[str, Any]) -> list[TimeRule] | None:
     """Return time rules for a trigger, or None if it is event driven."""
     platform = trigger_platform(trigger)
     if platform == "time":
         return _parse_time_trigger(trigger)
+    if platform is not None and platform.startswith("sun."):
+        return _parse_sun_trigger(platform.removeprefix("sun."), _settings(trigger))
     if platform == "sun":
+        trigger = _settings(trigger)
         event = trigger.get("event")
         offset = parse_offset(trigger.get("offset"))
         if event not in ("sunrise", "sunset") or offset is None:
@@ -334,9 +393,12 @@ def describe_event_trigger(trigger: dict[str, Any]) -> dict[str, Any]:
     """Short structured description of a non-time trigger."""
     platform = trigger_platform(trigger) or "unknown"
     data: dict[str, Any] = {"type": platform}
+    trigger = _settings(trigger)
     entity_ids = _entity_ids(trigger.get("entity_id"))
     if entity_ids:
         data["entity_ids"] = entity_ids[:5]
+    if refs := _refs(trigger):
+        data["refs"] = refs
     for key in ("to", "from", "above", "below", "event", "event_type", "zone", "topic"):
         value = trigger.get(key)
         if isinstance(value, (str, int, float)) and not isinstance(value, bool):
@@ -349,17 +411,30 @@ def describe_event_trigger(trigger: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def _full_condition(condition: Any) -> Any:
+    """``{"or": [...]}`` is short for ``{"condition": "or", "conditions": [...]}``."""
+    if isinstance(condition, dict) and "condition" not in condition:
+        for kind in ("and", "or", "not"):
+            if kind in condition:
+                return {**condition, "condition": kind, "conditions": condition[kind]}
+    return condition
+
+
 def describe_condition(condition: Any) -> dict[str, Any]:
     """Short structured description of a condition for the detail view."""
     if isinstance(condition, str):
         return {"type": "template"}
+    condition = _full_condition(condition)
     if not isinstance(condition, dict):
         return {"type": "unknown"}
     kind = condition.get("condition", "unknown")
     data: dict[str, Any] = {"type": kind if isinstance(kind, str) else "unknown"}
+    condition = _settings(condition)
     entity_ids = _entity_ids(condition.get("entity_id"))
     if entity_ids:
         data["entity_ids"] = entity_ids[:5]
+    if refs := _refs(condition):
+        data["refs"] = refs
     for key in ("state", "above", "below", "zone", "after", "before", "after_offset", "before_offset"):
         value = condition.get(key)
         if isinstance(value, (str, int, float)) and not isinstance(value, bool):
@@ -374,7 +449,7 @@ def describe_condition(condition: Any) -> dict[str, Any]:
 
 
 def _apply_conditions(parsed: ParsedAutomation, conditions: list[Any]) -> None:
-    for condition in conditions:
+    for condition in map(_full_condition, conditions):
         if not _enabled(condition):
             continue
         if isinstance(condition, dict) and condition.get("condition") == "and":
@@ -481,77 +556,89 @@ def _apply_action_conditions(parsed: ParsedAutomation, actions: list[Any]) -> No
 # ---------------------------------------------------------------------------
 
 
-def _collect_actions(actions: list[Any], found: list[dict[str, Any]], depth: int) -> None:
+# A device action names what it does in its own words; the rest match the services.
+_DEVICE_ACTIONS = {
+    "cover.open": "cover.open_cover",
+    "cover.close": "cover.close_cover",
+    "cover.stop": "cover.stop_cover",
+    "cover.set_position": "cover.set_cover_position",
+}
+
+
+def _service_call(action: dict[str, Any]) -> dict[str, Any] | None:
+    """A step as ``{action, entity_ids, refs}`` if it calls a service, else None."""
+    service = action.get("action", action.get("service"))
+    if is_entity_id(service):  # "light.turn_on" has the same form as an entity id
+        target = action.get("target") if isinstance(action.get("target"), dict) else {}
+        data = action.get("data") if isinstance(action.get("data"), dict) else {}
+        ids = [
+            *_entity_ids(target.get("entity_id")),
+            *_entity_ids(action.get("entity_id")),
+            *_entity_ids(data.get("entity_id")),
+        ]
+        call = {"action": service, "entity_ids": list(dict.fromkeys(ids))}
+        refs = _refs(target) or _refs(data)
+    elif is_entity_id(action.get("scene")):
+        return {"action": "scene.turn_on", "entity_ids": [action["scene"]]}
+    elif "condition" not in action and all(
+        isinstance(action.get(key), str) for key in ("device_id", "domain", "type")
+    ):
+        # "Device" actions, which the editor offered first for years.
+        name = f"{action['domain']}.{action['type']}"
+        entity_id = action.get("entity_id")
+        call = {
+            "action": _DEVICE_ACTIONS.get(name, name),
+            "entity_ids": _entity_ids(entity_id),
+        }
+        if isinstance(entity_id, str) and _REGISTRY_ID_RE.match(entity_id):
+            refs = {"registry_id": [entity_id]}
+        else:
+            refs = {} if call["entity_ids"] else _refs(action)
+    else:
+        return None
+    if refs:
+        call["refs"] = refs
+    return call
+
+
+def iter_calls(actions: list[Any], depth: int = 0) -> Iterator[dict[str, Any]]:
+    """Every service call in the actions, also inside choose, if, parallel and repeat."""
     if depth > _MAX_DEPTH:
         return
     for action in actions:
-        if len(found) >= _MAX_ACTIONS or not isinstance(action, dict):
-            return
-        if not _enabled(action):
+        if not isinstance(action, dict) or not _enabled(action):
             continue
-        service = action.get("action", action.get("service"))
-        if isinstance(service, str) and "." in service:
-            targets = action.get("target") or {}
-            data = action.get("data") or {}
-            entity_ids = (
-                _entity_ids(targets.get("entity_id") if isinstance(targets, dict) else None)
-                or _entity_ids(action.get("entity_id"))
-                or _entity_ids(data.get("entity_id") if isinstance(data, dict) else None)
-            )
-            found.append({"action": service, "entity_ids": entity_ids[:5]})
-            continue
-        if is_entity_id(action.get("scene")):
-            found.append({"action": "scene.turn_on", "entity_ids": [action["scene"]]})
+        if (call := _service_call(action)) is not None:
+            yield call
             continue
         for option in as_list(action.get("choose")):
             if isinstance(option, dict):
-                _collect_actions(as_list(option.get("sequence")), found, depth + 1)
+                yield from iter_calls(as_list(option.get("sequence")), depth + 1)
         for key in ("default", "then", "else", "sequence", "parallel"):
             if key in action:
-                _collect_actions(as_list(action[key]), found, depth + 1)
+                yield from iter_calls(as_list(action[key]), depth + 1)
         if isinstance(action.get("repeat"), dict):
-            _collect_actions(as_list(action["repeat"].get("sequence")), found, depth + 1)
-
-
-def _walk_entities(actions: list[Any], found: list[str], depth: int) -> None:
-    if depth > _MAX_DEPTH:
-        return
-    for action in actions:
-        if len(found) >= _MAX_ENTITIES or not isinstance(action, dict) or not _enabled(action):
-            continue
-        service = action.get("action", action.get("service"))
-        if isinstance(service, str) and "." in service:
-            targets = action.get("target") or {}
-            data = action.get("data") or {}
-            for value in (
-                targets.get("entity_id") if isinstance(targets, dict) else None,
-                action.get("entity_id"),
-                data.get("entity_id") if isinstance(data, dict) else None,
-            ):
-                found.extend(e for e in _entity_ids(value) if e not in found)
-            continue
-        for option in as_list(action.get("choose")):
-            if isinstance(option, dict):
-                _walk_entities(as_list(option.get("sequence")), found, depth + 1)
-        for key in ("default", "then", "else", "sequence", "parallel"):
-            if key in action:
-                _walk_entities(as_list(action[key]), found, depth + 1)
-        if isinstance(action.get("repeat"), dict):
-            _walk_entities(as_list(action["repeat"].get("sequence")), found, depth + 1)
+            yield from iter_calls(as_list(action["repeat"].get("sequence")), depth + 1)
 
 
 def controlled_entities(actions: list[Any]) -> list[str]:
     """Every entity the actions call a service on (up to a limit), in order."""
-    found: list[str] = []
-    _walk_entities(actions, found, 0)
-    return found[:_MAX_ENTITIES]
+    found = dict.fromkeys(e for call in iter_calls(actions) for e in call["entity_ids"])
+    return list(found)[:_MAX_ENTITIES]
+
+
+def controlled_refs(actions: list[Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The areas, devices, floors and labels the actions call a service on."""
+    calls = (call for call in iter_calls(actions) if "refs" in call)
+    return [(c["action"].split(".", 1)[0], c["refs"]) for c in islice(calls, _MAX_ENTITIES)]
 
 
 def summarize_actions(actions: list[Any]) -> list[dict[str, Any]]:
     """Return up to a handful of service calls with their target entities."""
-    found: list[dict[str, Any]] = []
-    _collect_actions(actions, found, 0)
-    return found
+    return [
+        {**call, "entity_ids": call["entity_ids"][:5]}
+        for call in islice(iter_calls(actions), _MAX_ACTIONS)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -582,4 +669,5 @@ def parse_automation(raw: dict[str, Any] | None) -> ParsedAutomation:
     _apply_action_conditions(parsed, norm["actions"])
     parsed.actions = summarize_actions(norm["actions"])
     parsed.entities = controlled_entities(norm["actions"])
+    parsed.refs = controlled_refs(norm["actions"])
     return parsed

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -9,6 +10,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import quote
 
+import astral.sun
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
@@ -24,9 +26,11 @@ from .const import (
     MAX_OCCURRENCES_TOTAL,
     MAX_RULES_PER_ITEM,
     SCHEDULE_WEEKDAYS,
+    SUN_EVENTS,
 )
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
+from .runs import logbook_start, runs_known_from
 from .schedule_model import (
     FALLBACK_SUN_MINUTES,
     condition_config,
@@ -37,12 +41,25 @@ from .schedule_model import (
     step_rules,
 )
 from .scheduler_import import scheduler_items
+from .targets import add_names, referenced_entities
 
 _LOGGER = logging.getLogger(__name__)
 
 AUTOMATION_DOMAIN = "automation"
 SCHEDULE_DOMAIN = "schedule"
 ENTITY_COMPONENTS = "entity_components"
+
+
+def _sun_moment(hass: HomeAssistant, day: date, event: str) -> datetime | None:
+    """When a sun event happens on a day, or None if it doesn't (far north or south)."""
+    function, depression = SUN_EVENTS[event]
+    if depression is None:
+        return get_astral_event_date(hass, function, day)
+    observer = astral.Observer(hass.config.latitude, hass.config.longitude, hass.config.elevation)
+    try:
+        return getattr(astral.sun, function)(observer, day, depression=depression)
+    except ValueError:
+        return None
 
 
 def make_resolvers(hass: HomeAssistant) -> Resolvers:
@@ -52,7 +69,7 @@ def make_resolvers(hass: HomeAssistant) -> Resolvers:
     def sun(day: date, event: str) -> datetime | None:
         key = (day, event)
         if key not in cache:
-            moment = get_astral_event_date(hass, event, day)
+            moment = _sun_moment(hass, day, event)
             cache[key] = None if moment is None else dt_util.as_local(moment).replace(tzinfo=None)
         return cache[key]
 
@@ -68,7 +85,9 @@ def make_resolvers(hass: HomeAssistant) -> Resolvers:
             if has_time and has_date:
                 parsed = dt_util.parse_datetime(state.state)
                 return parsed.replace(tzinfo=None) if parsed else None
-            return None
+            # Only a date: Home Assistant triggers at midnight.
+            day = dt_util.parse_date(state.state) if has_date else None
+            return datetime.combine(day, time.min) if day else None
         parsed = dt_util.parse_datetime(state.state)
         if parsed is None:
             return None
@@ -162,13 +181,11 @@ def _mark_paused(hass: HomeAssistant, items: list[dict[str, Any]]) -> list[dict[
         if item["kind"] != "automation":
             continue
         item["paused_until"] = manager.paused_until(item["entity_id"])
-        if not manager.pauses:
-            continue
-        for occ in item["occurrences"]:
-            moment = datetime.combine(
-                date.fromisoformat(occ["date"]), time(occ["start_min"] // 60, occ["start_min"] % 60), tzinfo=zone
-            )
-            if manager.covers(item["entity_id"], dt_util.as_utc(moment)):
+        windows = manager.windows(item["entity_id"])
+        for occ in item["occurrences"] if windows else ():
+            clock = time(occ["start_min"] // 60, occ["start_min"] % 60, tzinfo=zone)
+            moment = datetime.combine(date.fromisoformat(occ["date"]), clock)
+            if any(start <= moment and (end is None or moment < end) for start, end in windows):
                 occ["paused"] = True
     return manager.as_list()
 
@@ -200,9 +217,13 @@ def _automation_items(
     if component is None:
         return []
     items = []
+    recorded_from = logbook_start(hass)
     for entity in list(component.entities):
         try:
-            items.append(_automation_item(hass, entity, start, days, resolvers))
+            item = _automation_item(hass, entity, start, days, resolvers)
+            state = hass.states.get(entity.entity_id)
+            item["runs_from"] = runs_known_from(hass, entity.entity_id, state, recorded_from)
+            items.append(item)
         except Exception:
             _LOGGER.exception("Could not read automation %s", entity.entity_id)
     return items
@@ -215,6 +236,8 @@ def _automation_item(
     unique_id = entity.unique_id
     state = hass.states.get(entity.entity_id)
     parsed = parse_automation(raw)
+    for described in (*parsed.actions, *parsed.conditions, *parsed.event_triggers):
+        add_names(hass, described)
     managed = is_managed_id(unique_id)
     model = from_automation(raw) if managed else None
     if model is not None:
@@ -222,11 +245,15 @@ def _automation_item(
         conditions = _model_conditions(model)
         conditional = bool(model["conditions"])
         window = None
+        targets = [t["entity_id"] for t in model["targets"]]
     else:
         rules = unique_rules(parsed.rules)
         conditions = parsed.conditions
         conditional = parsed.conditional
         window = parsed.windows
+        targets = [*parsed.entities]
+        for domain, refs in parsed.refs:
+            targets.extend(referenced_entities(hass, domain, refs))
     area_id, area_name = _area(hass, entity.entity_id)
     attributes = state.attributes if state else {}
     last = attributes.get("last_triggered")
@@ -256,9 +283,7 @@ def _automation_item(
         "conditions": conditions,
         "conditional": conditional,
         "actions": parsed.actions,
-        "targets": device_entities(
-            [t["entity_id"] for t in model["targets"]] if model is not None else parsed.entities
-        ),
+        "targets": device_entities(list(dict.fromkeys(targets))),
         "event_triggers": parsed.event_triggers,
         "managed": managed,
         "model": model,
@@ -334,7 +359,9 @@ def _schedule_items(hass: HomeAssistant, start: date, days: int) -> list[dict[st
     return items
 
 
-def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any]:
+def build_overview(
+    hass: HomeAssistant, start: date, days: int, *, conflicts: bool = True
+) -> dict[str, Any]:
     """The full payload for the panel."""
     resolvers = make_resolvers(hass)
     sun = {}
@@ -355,9 +382,10 @@ def build_overview(hass: HomeAssistant, start: date, days: int) -> dict[str, Any
         item["occurrences"], item["truncated"] = _capped(item["occurrences"], limit)
         budget -= len(item["occurrences"])
     pauses = _mark_paused(hass, items)
-    conflicts = find_conflicts([i for i in items if not i.get("paused_until")])
-    for item in items:
-        item["conflicts"] = conflicts.get(item["key"], [])
+    if conflicts:
+        found = find_conflicts([i for i in items if not i.get("paused_until")])
+        for item in items:
+            item["conflicts"] = found.get(item["key"], [])
     return {
         "generated_at": dt_util.now().isoformat(),
         "timezone": str(dt_util.get_default_time_zone()),
@@ -380,7 +408,7 @@ def conflicts_for_model(
     start = dt_util.now().date()
     others = [
         item
-        for item in build_overview(hass, start, CONFLICT_CHECK_DAYS)["items"]
+        for item in build_overview(hass, start, CONFLICT_CHECK_DAYS, conflicts=False)["items"]
         if not (model.get("id") and item.get("id") == model["id"])
         and item["key"] not in (exclude or set())
         and not item.get("paused_until")
@@ -410,6 +438,36 @@ def timed_automation_ids(hass: HomeAssistant) -> list[str]:
     return ids
 
 
+async def async_run_end(
+    hass: HomeAssistant, model: dict[str, Any], entity_ids: set[str] | None = None
+) -> tuple[list[str], list[str]]:
+    """Set a schedule's devices to their default state now; returns those done and those not.
+
+    One device that doesn't answer must not leave the others switched on.
+    """
+
+    async def run(call: dict[str, Any]) -> bool:
+        domain, service = call["action"].split(".", 1)
+        try:
+            await hass.services.async_call(
+                domain, service, call.get("data"), blocking=True, target=call["target"]
+            )
+        except Exception as err:  # noqa: BLE001 - every integration has its own kinds
+            _LOGGER.warning(
+                "Could not set %s to its default state: %s", call["target"]["entity_id"], err
+            )
+            return False
+        return True
+
+    calls = end_service_calls(model, entity_ids)
+    results = await asyncio.gather(*(run(call) for call in calls))
+    done: list[str] = []
+    failed: list[str] = []
+    for call, worked in zip(calls, results, strict=True):
+        (done if worked else failed).append(call["target"]["entity_id"])
+    return done, failed
+
+
 async def async_reset_running(hass: HomeAssistant, entity_ids: list[str]) -> None:
     """Run the end actions of Hometable schedules that are in their block right now."""
     component = _components(hass).get(AUTOMATION_DOMAIN)
@@ -419,10 +477,5 @@ async def async_reset_running(hass: HomeAssistant, entity_ids: list[str]) -> Non
         if entity.entity_id not in entity_ids:
             continue
         model = from_automation(getattr(entity, "raw_config", None))
-        if model is None or not is_active_now(hass, model):
-            continue
-        for call in end_service_calls(model):
-            domain, service = call["action"].split(".", 1)
-            await hass.services.async_call(
-                domain, service, call.get("data"), blocking=True, target=call["target"]
-            )
+        if model is not None and is_active_now(hass, model):
+            await async_run_end(hass, model)

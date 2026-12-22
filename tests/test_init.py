@@ -1,11 +1,12 @@
 """Setup and websocket tests against a real (test) Home Assistant."""
 
 import copy
+import re
 
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.hometable.const import DOMAIN
 from custom_components.hometable.schedule_model import to_automation, validate_model
@@ -196,7 +197,7 @@ def test_schedule_fallback_for_older_home_assistant() -> None:
     from custom_components.hometable.overview import _read_schedule
 
     class OldSchedule:
-        _config = {"monday": [{"from": dtime(8, 0), "to": dtime(16, 0)}], "name": "Arbejde"}
+        _config = {"monday": [{"from": dtime(8, 0), "to": dtime(16, 0)}], "name": "Arbejde"}  # noqa: RUF012
 
     schedule = _read_schedule(OldSchedule())
     assert schedule["monday"][0]["to"] == dtime(16, 0)
@@ -305,10 +306,35 @@ async def test_running_schedule_edit_offers_to_reset_devices(
     )
     msg = await client.receive_json()
     assert msg["success"], msg
-    assert msg["result"]["applied"] == ["switch.kaffe"]
+    assert msg["result"] == {"applied": ["switch.kaffe"], "failed": []}
     assert [(c.domain, c.service, c.data["entity_id"]) for c in calls] == [
         ("switch", "turn_off", "switch.kaffe")
     ]
+
+
+async def test_one_dead_device_does_not_stop_the_rest(hass: HomeAssistant, hass_ws_client) -> None:
+    """Regression: a light that didn't answer left the other devices on, and blocked saving."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    model = validate_model(copy.deepcopy(RUNNING))
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    async def dead(_call) -> None:
+        raise HomeAssistantError("no answer")
+
+    calls = []
+    hass.services.async_register("light", "turn_off", dead)
+    hass.services.async_register("switch", "turn_off", calls.append)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": RUNNING_ID})
+    assert (await client.receive_json())["result"] == {"applied": ["switch.kaffe"], "failed": ["light.stue"]}
+    assert len(calls) == 1
 
 
 async def test_not_running_needs_no_reset(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
@@ -633,12 +659,68 @@ async def test_card_filters_by_key(hass: HomeAssistant, hass_ws_client) -> None:
     assert [i["key"] for i in (await client.receive_json())["result"]["items"]] == keys[:1]
 
 
+async def test_card_only_shows_what_the_user_may_see(
+    hass: HomeAssistant, hass_ws_client, hass_read_only_user, hass_read_only_access_token
+) -> None:
+    await _setup(hass)
+    allowed = "automation.kaffe_pa_hverdage"
+    hass_read_only_user.mock_policy({"entities": {"entity_ids": {allowed: {"read": True}}}})
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    card = (await client.receive_json())["result"]
+    assert [i["key"] for i in card["items"]] == [allowed]
+    assert {e["key"] for e in card["events"]} <= {allowed}
+
+
+async def test_card_shows_the_next_time_of_an_hourly_automation(
+    hass: HomeAssistant, hass_ws_client, monkeypatch
+) -> None:
+    """Regression: something that ran every hour filled the whole list of coming events."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    _fix_local_now(monkeypatch, "2026-12-14T12:10:00+01:00")
+    assert await async_setup_component(hass, "homeassistant", {})
+    automations = [
+        {"id": "1", "alias": "Hver time", "triggers": [{"trigger": "time_pattern", "minutes": 5}], "actions": []},
+        {"id": "2", "alias": "Aften", "triggers": [{"trigger": "time", "at": "19:00:00"}], "actions": []},
+    ]
+    assert await async_setup_component(hass, "automation", {"automation": automations})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/card"})
+    card = (await client.receive_json())["result"]
+    assert [(e["name"], e["at"][:16]) for e in card["events"]] == [
+        ("Hver time", "2026-12-14T13:05"), ("Aften", "2026-12-14T19:00"), ("Aften", "2026-12-15T19:00"),
+    ]
+    assert len(next(i for i in card["items"] if i["name"] == "Hver time")["spans"]) == 24
+
+
 async def test_card_script_loads_for_everyone(hass: HomeAssistant) -> None:
     from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 
     await _setup(hass)
     urls = hass.data[DATA_EXTRA_MODULE_URL].urls if hasattr(hass.data[DATA_EXTRA_MODULE_URL], "urls") else hass.data[DATA_EXTRA_MODULE_URL]
-    assert any("hometable-card.js" in url for url in urls)
+    assert any("card-loader.js" in url for url in urls)
+
+
+async def test_frontend_files_change_address_together(hass: HomeAssistant, hass_client) -> None:
+    """Regression: after an upgrade a browser mixed new files with old ones it had kept."""
+    from custom_components.hometable import FRONTEND_DIR, _frontend_version
+
+    await _setup(hass)
+    module_url = hass.data["frontend_panels"]["hometable"].config["_panel_custom"]["module_url"]
+    folder, name = module_url.rsplit("/", 1)
+    assert folder.endswith(f"/{_frontend_version()}") and name == "hometable-panel.js"
+    client = await hass_client()
+    for path in FRONTEND_DIR.glob("*.js"):
+        # Imports are relative, so every file is served from the versioned folder.
+        for imported in re.findall(r'(?:from|import)\s*\(?"([^"]+)"', path.read_text()):
+            if path.name != "lit.js":
+                assert imported.startswith("./") and (FRONTEND_DIR / imported).is_file(), imported
+        response = await client.get(f"{folder}/{path.name}")
+        assert response.status == 200
+        assert "max-age" in response.headers["Cache-Control"]
 
 
 async def test_card_shows_overnight_schedules_as_running(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:
@@ -665,3 +747,85 @@ async def test_card_shows_overnight_schedules_as_running(hass: HomeAssistant, ha
     assert [(e["name"], e["until"]) for e in card["running"]] == [("Natlys", "2026-12-15T07:00:00+01:00")]
     tonight = next(e for e in card["events"] if e["phase"] == "start")
     assert tonight["at"] == "2026-12-15T22:00:00+01:00" and tonight["until"] == "2026-12-16T07:00:00+01:00"
+
+
+async def test_areas_and_devices_get_names_and_take_part_in_conflicts(
+    hass: HomeAssistant, hass_ws_client
+) -> None:
+    """Home Assistant's editor picks areas and devices, not only single entities."""
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    assert await async_setup_component(hass, "homeassistant", {})
+    area = ar.async_get(hass).async_create("Stue")
+    owner = MockConfigEntry(domain="test")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("test", "lampe")}, name="Standerlampe"
+    )
+    dr.async_get(hass).async_update_device(device.id, area_id=area.id)
+    entities = er.async_get(hass)
+    lamp = entities.async_get_or_create("light", "test", "1", suggested_object_id="lampe", device_id=device.id)
+    entities.async_get_or_create("switch", "test", "2", suggested_object_id="stik", device_id=device.id)
+
+    def at(clock: str, **config) -> dict:
+        return {"triggers": [{"trigger": "time", "at": clock}], **config}
+
+    automations = [
+        at("22:00:00", id="1", alias="Hele stuen", actions=[
+            {"action": "light.turn_off", "target": {"area_id": area.id}}
+        ]),
+        at("22:00:00", id="2", alias="Kun lampen", actions=[
+            {"action": "light.turn_on", "target": {"entity_id": "light.lampe"}}
+        ]),
+        at("22:00:00", id="3", alias="Enhed", actions=[
+            {"device_id": device.id, "domain": "light", "type": "turn_on", "entity_id": lamp.id}
+        ]),
+        at("22:00:00", id="4", alias="Stikket", actions=[
+            {"action": "switch.turn_off", "target": {"entity_id": "switch.stik"}}
+        ]),
+    ]
+    assert await async_setup_component(hass, "automation", {"automation": automations})
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "days": 1})
+    items = {i["name"]: i for i in (await client.receive_json())["result"]["items"]}
+
+    whole = items["Hele stuen"]
+    assert whole["actions"] == [{"action": "light.turn_off", "entity_ids": [], "names": ["Stue"]}]
+    assert whole["targets"] == ["light.lampe"]  # the plug isn't a light
+    assert items["Enhed"]["actions"] == [{"action": "light.turn_on", "entity_ids": ["light.lampe"]}]
+    assert {c["name"] for c in whole["conflicts"]} == {"Kun lampen", "Enhed"}
+    assert items["Stikket"]["conflicts"] == []
+
+
+async def test_new_sun_triggers_are_on_the_timeline(hass: HomeAssistant, hass_ws_client) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    hass.config.latitude, hass.config.longitude = 55.49, 9.47
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "input_datetime", {"input_datetime": {"dag": {"has_date": True}}})
+    offset = {"days": 0, "hours": 0, "minutes": -20, "seconds": 0}
+    automations = [
+        {"id": "new", "alias": "Ny", "triggers": [{"trigger": "sun.sunset", "options": {"offset": offset}}], "actions": []},
+        {"id": "old", "alias": "Gammel", "triggers": [{"trigger": "sun", "event": "sunset", "offset": "-00:20:00"}], "actions": []},
+        {"id": "dusk", "alias": "Skumring", "triggers": [{"trigger": "sun.dusk", "options": {"type": "civil"}}], "actions": []},
+        {"id": "date", "alias": "Dato", "triggers": [{"trigger": "time", "at": "input_datetime.dag"}], "actions": []},
+    ]
+    assert await async_setup_component(hass, "automation", {"automation": automations})
+    await hass.services.async_call(
+        "input_datetime", "set_datetime", {"entity_id": "input_datetime.dag", "date": "2026-12-14"}, blocking=True
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/overview", "start": "2026-12-14", "days": 1})
+    items = {i["id"]: i for i in (await client.receive_json())["result"]["items"]}
+    starts = {key: [o["start"] for o in item["occurrences"]] for key, item in items.items()}
+    assert starts["new"] == starts["old"] and starts["new"][0].startswith("15:")
+    assert starts["dusk"][0].startswith("16:")
+    assert starts["date"] == ["00:00"]
