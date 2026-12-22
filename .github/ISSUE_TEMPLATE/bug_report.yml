@@ -1,0 +1,36 @@
+name: Something doesn't work
+description: Tell what happened, in English or Danish.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot often says it best. / Et skærmbillede hjælper tit.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Home Assistant and Hometable. You find both under Settings → About and Settings → Devices & services.
+      placeholder: Home Assistant 2026.12.3, Hometable 0.6.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser or app
+      placeholder: Home Assistant app on Android, Chrome on Windows ...
+  - type: textarea
+    id: yaml
+    attributes:
+      label: The automation, if it is about one
+      description: In Home Assistant's editor, choose ⋮ → Edit in YAML. Take out anything private.
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Lines with "hometable" from Settings → System → Logs, if there are any.
+      render: text
