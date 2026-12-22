@@ -229,6 +229,7 @@ class HometablePanel extends LitElement {
       .filter((item) => item.kind === "automation" && item.occurrences.some((o) => o.date === dateIso))
       .map((item) => item.entity_id);
     if (!entityIds.length) return;
+    const seq = (this._runsSeq = (this._runsSeq || 0) + 1);
     const start = this._zonedTime(dateIso, 0);
     const end = new Date(Math.min(this._zonedTime(dateIso, 24 * 60).getTime() + 3600000, Date.now()));
     try {
@@ -238,6 +239,7 @@ class HometablePanel extends LitElement {
         end_time: end.toISOString(),
         entity_ids: entityIds,
       });
+      if (seq !== this._runsSeq) return; // another day was chosen meanwhile
       const byEntity = {};
       for (const entry of entries) {
         if (!entry.entity_id || !String(entry.message || "").startsWith("triggered")) continue;
@@ -245,13 +247,14 @@ class HometablePanel extends LitElement {
       }
       this._runs = { date: dateIso, start: start.getTime(), byEntity, fetched: Date.now() };
     } catch (_err) {
+      if (seq !== this._runsSeq) return;
       // Without the logbook (recorder off) the timeline simply shows no runs.
       this._runs = { date: dateIso, start: start.getTime(), byEntity: {}, fetched: Date.now(), unavailable: true };
     }
   }
 
-  /** For a planned minute on the shown day: the run time, false if it did not run, or null (future/unknown). */
-  _runAt(item, minute) {
+  /** For a planned minute of an occurrence on the shown day: the run time, false if it did not run, or null (future/unknown). */
+  _runAt(item, o, minute) {
     const runs = this._runs;
     if (!runs || runs.unavailable || runs.date !== isoDate(this._selected) || item.kind !== "automation") return null;
     // Switched off or paused: not running is expected, so nothing to report.
@@ -260,7 +263,12 @@ class HometablePanel extends LitElement {
     if (planned > Date.now() - 60000) return null;
     const hits = runs.byEntity[item.entity_id] || [];
     const hit = hits.find((when) => Math.abs(when - planned) <= 3 * 60000);
-    return hit ?? false;
+    if (hit) return hit;
+    // Before this the logbook has nothing, or the automation was new, different or off.
+    if (!item.runs_from || planned < Date.parse(item.runs_from)) return null;
+    // A time from a helper is its time now; it may have been another one back then.
+    const helper = this.hass.states[item.rules[o.rule]?.start?.entity_id];
+    return helper && planned < Date.parse(helper.last_changed) ? null : false;
   }
 
   /** The planned moments of the shown day with what happened, for the detail sheet. */
@@ -269,12 +277,11 @@ class HometablePanel extends LitElement {
     const moments = [];
     for (const o of item.occurrences) {
       if (o.date !== dateIso || o.kind === "band" || o.kind === "pattern") continue;
-      if (!o.continued) moments.push({ minute: o.start_min, kind: o.kind === "step" ? "step" : o.end_min != null ? "start" : "point" });
-      if (o.end_min != null && o.kind !== "step" && !o.continues) moments.push({ minute: o.end_min, kind: "end" });
+      const add = (minute, kind) => moments.push({ minute, kind, run: this._runAt(item, o, minute) });
+      if (!o.continued) add(o.start_min, o.kind === "step" ? "step" : o.end_min != null ? "start" : "point");
+      if (o.end_min != null && o.kind !== "step" && !o.continues) add(o.end_min, "end");
     }
-    return moments
-      .sort((a, b) => a.minute - b.minute)
-      .map((m) => ({ ...m, run: this._runAt(item, m.minute) }));
+    return moments.sort((a, b) => a.minute - b.minute);
   }
 
   async _moveFocus(changed) {
@@ -1004,8 +1011,8 @@ class HometablePanel extends LitElement {
       </div>`;
   }
 
-  _runMark(item, minute) {
-    const run = this._runAt(item, minute);
+  _runMark(item, o, minute) {
+    const run = this._runAt(item, o, minute);
     if (run === null) return nothing;
     const t = this._t;
     const label = run === false ? t.didNotRun : t.ranAt(this._clockOf(run));
@@ -1014,9 +1021,9 @@ class HometablePanel extends LitElement {
 
   _renderOcc(item, o) {
     if (o.kind === "step") {
-      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>${this._runMark(item, o.start_min)}`;
+      return html`<div class="stepmark" style="left:${pct(o.start_min)}" title=${o.start}></div>${this._runMark(item, o, o.start_min)}`;
     }
-    const marks = o.paused ? nothing : html`${!o.continued && o.kind !== "band" && o.kind !== "pattern" ? this._runMark(item, o.start_min) : nothing}${o.end_min != null && !o.continues && o.kind !== "band" ? this._runMark(item, o.end_min) : nothing}`;
+    const marks = o.paused ? nothing : html`${!o.continued && o.kind !== "band" && o.kind !== "pattern" ? this._runMark(item, o, o.start_min) : nothing}${o.end_min != null && !o.continues && o.kind !== "band" ? this._runMark(item, o, o.end_min) : nothing}`;
     if (o.end_min !== null && o.end_min !== undefined) {
       const width = ((o.end_min - o.start_min) / DAY_MIN) * 100;
       const cls = [

@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.start import async_at_started
+from homeassistant.util import dt as dt_util
 
 from . import websocket
 from .const import (
@@ -64,6 +65,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Pauses are checked once the automations are loaded, so a restart in the
     # middle of a pause switches nothing back on by mistake.
     async def _started(_hass: HomeAssistant) -> None:
+        data["started"] = dt_util.utcnow()
         await manager.async_reconcile()
 
     entry.async_on_unload(async_at_started(hass, _started))

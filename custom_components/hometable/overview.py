@@ -38,6 +38,7 @@ from .schedule_model import (
     model_rule,
     step_rules,
 )
+from .runs import logbook_start, runs_known_from
 from .scheduler_import import scheduler_items
 from .targets import add_names, referenced_entities
 
@@ -217,9 +218,13 @@ def _automation_items(
     if component is None:
         return []
     items = []
+    recorded_from = logbook_start(hass)
     for entity in list(component.entities):
         try:
-            items.append(_automation_item(hass, entity, start, days, resolvers))
+            item = _automation_item(hass, entity, start, days, resolvers)
+            state = hass.states.get(entity.entity_id)
+            item["runs_from"] = runs_known_from(hass, entity.entity_id, state, recorded_from)
+            items.append(item)
         except Exception:
             _LOGGER.exception("Could not read automation %s", entity.entity_id)
     return items
