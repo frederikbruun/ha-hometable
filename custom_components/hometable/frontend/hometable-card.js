@@ -18,6 +18,7 @@ const STRINGS = {
     inMin: (n) => `om ${n} min`,
     inHours: (h, m) => (m ? `om ${h} t ${m} min` : `om ${h} t`),
     phase: { start: "starter", end: "slutter", step: "skifter", point: "" },
+    percent: (n) => `${n} %`,
     on: "tænd",
     off: "sluk",
     open: "åbn",
@@ -47,6 +48,7 @@ const STRINGS = {
     inMin: (n) => `in ${n} min`,
     inHours: (h, m) => (m ? `in ${h} h ${m} min` : `in ${h} h`),
     phase: { start: "starts", end: "ends", step: "changes", point: "" },
+    percent: (n) => `${n}%`,
     on: "on",
     off: "off",
     open: "open",
@@ -208,8 +210,8 @@ class HometableCard extends LitElement {
         if (d.action && typeof d.action === "object") {
           const a = d.action;
           const word =
-            a.type === "on" && a.brightness ? `${s.on} ${a.brightness} %`
-            : a.type === "position" ? `${a.position} %`
+            a.type === "on" && a.brightness ? `${s.on} ${s.percent(a.brightness)}`
+            : a.type === "position" ? s.percent(a.position)
             : a.type === "temperature" ? `${a.temperature}°`
             : s[a.type] || "";
           return `${entityName(this.hass, d.entity_id)} ${word}`.trim();

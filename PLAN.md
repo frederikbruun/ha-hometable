@@ -405,7 +405,8 @@ Hele projektet er gennemgået og prøvet i rigtige udgaver af Home Assistant: 20
 - Kortet reagerer med det samme, når en automation slås til eller fra, er klar igen lige efter en genstart, viser kun næste gang for det, der kører hver time, og respekterer brugerens rettigheder.
 - Tider skrives som i resten af Home Assistant: 17:00 eller 5:00 PM efter brugerens profil. Engelsk er AM/PM som standard, så det ville have ramt de fleste uden for Europa.
 - Tastatur og skærmlæser: det bag et åbent ark kan ikke nås, og pause og indstillinger får fokus som de andre.
-- README: knapper til HACS og opsætning, logoet virker i HACS, og der står, hvordan man fjerner Hometable igen. Der er skabeloner til issues.
+- README: knapper til HACS og opsætning, logoet virker i HACS, og der står, hvordan man fjerner Hometable igen. Billederne er taget om på engelsk fra et demohjem, for på de gamle stod der "kørte ikke" ved det meste (fejlen ovenfor). Der er skabeloner til issues.
+- Når man scroller, ligger tidslinjens markør ikke længere oven på timeskalaen, og klokkeslættet i editoren bliver ikke klippet af med AM/PM.
 
 **Åbent:**
 - Automationer, der starter på en planlægger-hjælper (`schedule.block_started`), står under "Reagerer på hændelser", selv om tiden er kendt.

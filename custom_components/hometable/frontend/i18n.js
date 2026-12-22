@@ -362,7 +362,7 @@ const en = {
   cardTitle: "Dashboard card",
   cardHint: "Add it from a dashboard: Edit dashboard → Add card → By card → Hometable. Every user can see it.",
   cardDetails: "Show what happens",
-  cardDetailsHint: "When off, users who aren't admins only see names and times. When on, they also see devices and actions, such as \"Living room lamp on 60 %\".",
+  cardDetailsHint: "When off, users who aren't admins only see names and times. When on, they also see devices and actions, such as \"Living room lamp on 60%\".",
   pauseTitle: "Pause and vacation",
   pauseOne: (name) => `Pause "${name}"`,
   pausesPlanned: "Pauses",
