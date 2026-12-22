@@ -157,10 +157,15 @@ class HometablePanel extends LitElement {
   shouldUpdate(changed) {
     if (changed.size !== 1 || !changed.has("hass")) return true;
     const old = changed.get("hass");
-    if (!old || !this._data) return true;
+    if (!old || !this._data || this._restarted(old)) return true;
     if (old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
     if (old.localize !== this.hass.localize) return true;
     return this._data.items.some((item) => old.states[item.entity_id] !== this.hass.states[item.entity_id]);
+  }
+
+  /** Home Assistant is back after a restart or a lost connection, or on its way down. */
+  _restarted(old) {
+    return old.connected !== this.hass.connected || old.config?.state !== this.hass.config?.state;
   }
 
   willUpdate(changed) {
@@ -178,7 +183,7 @@ class HometablePanel extends LitElement {
         for (const category of ["triggers", "conditions"]) {
           this.hass.loadBackendTranslation?.(category)?.catch(() => {});
         }
-      }
+      } else if (this._restarted(changed.get("hass")) && this.hass.connected) this._fetch(true);
     }
     // Remember what had focus when a sheet opens, to give it back on close.
     if (this._sheet && !this._focusedSheet) this._returnFocus = this.shadowRoot?.activeElement || null;
