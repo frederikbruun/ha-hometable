@@ -187,7 +187,7 @@ class HometableCard extends LitElement {
         }
         const verb = (d.action || "").split(".")[1] || "";
         const word = verb === "turn_on" ? s.on : verb === "turn_off" ? s.off : verb.replace(/_/g, " ");
-        const names = (d.entity_ids || []).map((e) => entityName(this.hass, e)).join(", ");
+        const names = [...(d.entity_ids || []).map((e) => entityName(this.hass, e)), ...(d.names || [])].join(", ");
         return `${names} ${word}`.trim();
       })
       .filter(Boolean)

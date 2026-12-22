@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import quote
 
+import astral.sun
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
@@ -24,6 +25,7 @@ from .const import (
     MAX_OCCURRENCES_TOTAL,
     MAX_RULES_PER_ITEM,
     SCHEDULE_WEEKDAYS,
+    SUN_EVENTS,
 )
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
@@ -37,12 +39,25 @@ from .schedule_model import (
     step_rules,
 )
 from .scheduler_import import scheduler_items
+from .targets import add_names, referenced_entities
 
 _LOGGER = logging.getLogger(__name__)
 
 AUTOMATION_DOMAIN = "automation"
 SCHEDULE_DOMAIN = "schedule"
 ENTITY_COMPONENTS = "entity_components"
+
+
+def _sun_moment(hass: HomeAssistant, day: date, event: str) -> datetime | None:
+    """When a sun event happens on a day, or None if it doesn't (far north or south)."""
+    function, depression = SUN_EVENTS[event]
+    if depression is None:
+        return get_astral_event_date(hass, function, day)
+    observer = astral.Observer(hass.config.latitude, hass.config.longitude, hass.config.elevation)
+    try:
+        return getattr(astral.sun, function)(observer, day, depression=depression)
+    except ValueError:
+        return None
 
 
 def make_resolvers(hass: HomeAssistant) -> Resolvers:
@@ -52,7 +67,7 @@ def make_resolvers(hass: HomeAssistant) -> Resolvers:
     def sun(day: date, event: str) -> datetime | None:
         key = (day, event)
         if key not in cache:
-            moment = get_astral_event_date(hass, event, day)
+            moment = _sun_moment(hass, day, event)
             cache[key] = None if moment is None else dt_util.as_local(moment).replace(tzinfo=None)
         return cache[key]
 
@@ -68,7 +83,9 @@ def make_resolvers(hass: HomeAssistant) -> Resolvers:
             if has_time and has_date:
                 parsed = dt_util.parse_datetime(state.state)
                 return parsed.replace(tzinfo=None) if parsed else None
-            return None
+            # Only a date: Home Assistant triggers at midnight.
+            day = dt_util.parse_date(state.state) if has_date else None
+            return datetime.combine(day, time.min) if day else None
         parsed = dt_util.parse_datetime(state.state)
         if parsed is None:
             return None
@@ -215,6 +232,8 @@ def _automation_item(
     unique_id = entity.unique_id
     state = hass.states.get(entity.entity_id)
     parsed = parse_automation(raw)
+    for described in (*parsed.actions, *parsed.conditions, *parsed.event_triggers):
+        add_names(hass, described)
     managed = is_managed_id(unique_id)
     model = from_automation(raw) if managed else None
     if model is not None:
@@ -222,11 +241,15 @@ def _automation_item(
         conditions = _model_conditions(model)
         conditional = bool(model["conditions"])
         window = None
+        targets = [t["entity_id"] for t in model["targets"]]
     else:
         rules = unique_rules(parsed.rules)
         conditions = parsed.conditions
         conditional = parsed.conditional
         window = parsed.windows
+        targets = [*parsed.entities]
+        for domain, refs in parsed.refs:
+            targets.extend(referenced_entities(hass, domain, refs))
     area_id, area_name = _area(hass, entity.entity_id)
     attributes = state.attributes if state else {}
     last = attributes.get("last_triggered")
@@ -256,9 +279,7 @@ def _automation_item(
         "conditions": conditions,
         "conditional": conditional,
         "actions": parsed.actions,
-        "targets": device_entities(
-            [t["entity_id"] for t in model["targets"]] if model is not None else parsed.entities
-        ),
+        "targets": device_entities(list(dict.fromkeys(targets))),
         "event_triggers": parsed.event_triggers,
         "managed": managed,
         "model": model,

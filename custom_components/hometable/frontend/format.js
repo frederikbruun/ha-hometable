@@ -7,6 +7,18 @@ export function entityName(hass, entityId) {
   return state?.attributes?.friendly_name || entityId;
 }
 
+/** The entities of an action, trigger or condition, and the areas and devices it names. */
+function namesOf(described, hass) {
+  const entities = (described.entity_ids || []).map((e) => entityName(hass, e));
+  return [...entities, ...(described.names || [])].join(", ");
+}
+
+/** Home Assistant's own name for one of its newer triggers or conditions, e.g. "light.turned_on". */
+function haName(hass, category, type) {
+  const [domain, key] = type.split(".");
+  return key ? hass?.localize?.(`component.${domain}.${category}.${key}.name`) || "" : "";
+}
+
 export function formatDays(days, L) {
   const set = [...new Set(days)].sort((a, b) => a - b);
   if (set.length === 7) return L.t.everyDay;
@@ -16,7 +28,7 @@ export function formatDays(days, L) {
 }
 
 function sunWord(event, L) {
-  return event === "sunrise" ? L.t.sunrise.toLowerCase() : L.t.sunset.toLowerCase();
+  return L.t.sunEvents[event] || event;
 }
 
 export function formatSun(event, offsetMin, L) {
@@ -120,7 +132,7 @@ export function formatRule(rule, hass, L, withDays = true) {
 
 export function formatCondition(cond, hass, L) {
   const da = L.lang === "da";
-  const name = cond.entity_ids?.length ? cond.entity_ids.map((e) => entityName(hass, e)).join(", ") : "";
+  const name = namesOf(cond, hass);
   switch (cond.type) {
     case "time": {
       const parts = [];
@@ -151,8 +163,13 @@ export function formatCondition(cond, hass, L) {
       return da ? "betingelserne inde i handlingerne er opfyldt" : "the conditions inside the actions are met";
     case "not":
       return da ? "en betingelse ikke er opfyldt" : "a condition is not met";
-    default:
+    case "device":
+      return da ? `${name || "en enhed"} har en bestemt tilstand` : `${name || "a device"} has a certain state`;
+    default: {
+      const own = haName(hass, "conditions", cond.type);
+      if (own) return `${own[0].toLowerCase()}${own.slice(1)}${name ? `: ${name}` : ""}`;
       return da ? `betingelsen "${cond.type}" er opfyldt` : `the "${cond.type}" condition is met`;
+    }
   }
 }
 
@@ -178,8 +195,8 @@ const VERBS = {
 export function formatAction(action, hass, L) {
   const [domain, verb] = action.action.split(".");
   const verbs = VERBS[L.lang];
-  const names = (action.entity_ids || []).map((e) => entityName(hass, e)).join(", ");
-  if (domain === "notify") return L.lang === "da" ? "Send en besked" : "Send a notification";
+  const names = namesOf(action, hass);
+  if (domain === "notify" || verb === "notify") return L.lang === "da" ? "Send en besked" : "Send a notification";
   if (domain === "script" && verb !== "turn_on") return `${verbs["script.turn_on"]} ${entityName(hass, action.action)}`;
   const word = verbs[action.action] || verbs[verb];
   if (word) return names ? `${word} ${names}` : `${word} (${domain})`;
@@ -188,7 +205,7 @@ export function formatAction(action, hass, L) {
 
 export function formatEventTrigger(trigger, hass, L) {
   const da = L.lang === "da";
-  const name = trigger.entity_ids?.length ? trigger.entity_ids.map((e) => entityName(hass, e)).join(", ") : "";
+  const name = namesOf(trigger, hass);
   switch (trigger.type) {
     case "state":
       if (trigger.to !== undefined) return da ? `Når ${name} skifter til ${trigger.to}` : `When ${name} changes to ${trigger.to}`;
@@ -209,7 +226,9 @@ export function formatEventTrigger(trigger, hass, L) {
     case "mqtt":
       return da ? `Ved MQTT-besked på ${trigger.topic ?? "?"}` : `On an MQTT message on ${trigger.topic ?? "?"}`;
     case "device":
-      return da ? "Når en enhed melder noget" : "When a device reports something";
+      return da ? `Når ${name || "en enhed"} melder noget` : `When ${name || "a device"} reports something`;
+    case "time":
+      return da ? "På et beregnet tidspunkt" : "At a calculated time";
     case "webhook":
       return da ? "Når en webhook kaldes" : "When a webhook is called";
     case "calendar":
@@ -220,8 +239,11 @@ export function formatEventTrigger(trigger, hass, L) {
       return da ? "Når et tag scannes" : "When a tag is scanned";
     case "conversation":
       return da ? "Når du siger en bestemt sætning" : "When you say a certain sentence";
-    default:
+    default: {
+      const own = haName(hass, "triggers", trigger.type);
+      if (own) return name ? `${own}: ${name}` : own;
       return da ? `Ved ${trigger.type}` : `On ${trigger.type}`;
+    }
   }
 }
 

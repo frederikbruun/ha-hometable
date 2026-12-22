@@ -52,7 +52,10 @@ function conditionLook(cond) {
   if (cond.type === "numeric_state") return { color: COLORS.orange, icon: "mdi:thermometer" };
   if (cond.type === "state") return { color: COLORS.blue, icon: "mdi:toggle-switch-outline" };
   if (cond.type === "zone") return { color: COLORS.green, icon: "mdi:map-marker" };
-  if (cond.type === "sun") return { color: SUN_COLORS.sunset, icon: "mdi:weather-sunset" };
+  const domain = cond.type.split(".")[0];
+  if (domain === "sun") return { color: SUN_COLORS.sunset, icon: "mdi:weather-sunset" };
+  // Newer conditions are named after what they are about, such as "light.is_on".
+  if (domain !== cond.type) return categoryForDomain(domain);
   return { color: COLORS.gray, icon: "mdi:code-braces" };
 }
 
@@ -156,6 +159,7 @@ class HometablePanel extends LitElement {
     const old = changed.get("hass");
     if (!old || !this._data) return true;
     if (old.language !== this.hass.language || old.themes !== this.hass.themes) return true;
+    if (old.localize !== this.hass.localize) return true;
     return this._data.items.some((item) => old.states[item.entity_id] !== this.hass.states[item.entity_id]);
   }
 
@@ -170,6 +174,10 @@ class HometablePanel extends LitElement {
         this._weekStart = mondayOf(this._now);
         this._subscribe();
         this._fetch();
+        // Home Assistant's names for its newer triggers and conditions, for the details.
+        for (const category of ["triggers", "conditions"]) {
+          this.hass.loadBackendTranslation?.(category)?.catch(() => {});
+        }
       }
     }
     // Remember what had focus when a sheet opens, to give it back on close.
