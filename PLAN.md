@@ -395,6 +395,7 @@ Hele projektet er gennemgået og prøvet i rigtige udgaver af Home Assistant: 20
 
 **Pause og ferie:**
 - En automation med `initial_state: true` kørte igen efter en genstart midt i ferien. Nu slås den fra igen.
+- En tidsplan, der blev lavet midt i ferien, stod som "På pause", men kørte indtil næste genstart. Nu er den på pause med det samme som resten, og man kan genoptage den.
 - Tænder man selv en automation under en pause, er den ude af pausen. Før stod der "På pause", mens den kørte.
 - Slår man Hometable fra under en pause, tændes automationerne igen.
 - Én enhed, der ikke svarer, stopper ikke længere resten i at blive sat til standard, og den blokerer ikke for at gemme.

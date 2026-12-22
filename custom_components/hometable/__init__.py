@@ -6,10 +6,11 @@ import hashlib
 from pathlib import Path
 
 from homeassistant.components import frontend, panel_custom
+from homeassistant.components.automation import EVENT_AUTOMATION_RELOADED
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
@@ -62,11 +63,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data["pauses"] = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    # Pauses are checked once the automations are loaded, so a restart in the
-    # middle of a pause switches nothing back on by mistake.
+    # Pauses are checked when automations have been loaded, so neither a restart nor
+    # an edit in the middle of a pause sets anything going by mistake.
+    async def _loaded(_event: Event | None = None) -> None:
+        await manager.async_reconcile(loaded=True)
+
     async def _started(_hass: HomeAssistant) -> None:
-        data["started"] = dt_util.utcnow()
-        await manager.async_reconcile(startup=True)
+        data.setdefault("started", dt_util.utcnow())
+        entry.async_on_unload(hass.bus.async_listen(EVENT_AUTOMATION_RELOADED, _loaded))
+        await _loaded()
 
     entry.async_on_unload(async_at_started(hass, _started))
 

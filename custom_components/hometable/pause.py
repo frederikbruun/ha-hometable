@@ -4,7 +4,8 @@ Pauses are kept in Hometable's own storage. When one starts, Hometable turns
 the affected automations off and remembers which ones it switched off; when it
 ends, it turns exactly those back on. Automations that were already off stay
 off, and one you switch on by hand during a pause is taken out of it. The same
-check runs at start-up, so a restart in the middle of a pause is harmless.
+check runs whenever automations have been loaded, so neither a restart nor an
+edit in the middle of a pause sets anything going.
 """
 
 from __future__ import annotations
@@ -77,7 +78,7 @@ class PauseManager:
     # -- storage -------------------------------------------------------------
 
     async def async_load(self) -> None:
-        """Read the stored pauses. Call async_reconcile(startup=True) once automations are loaded."""
+        """Read the stored pauses. Call async_reconcile(loaded=True) once automations are loaded."""
         data = await self._store.async_load() or {}
         self.pauses = [p for p in data.get("pauses", []) if isinstance(p, dict)]
         self.paused_by_us = dict(data.get("paused_by_us", {}))
@@ -193,14 +194,17 @@ class PauseManager:
         elif not self.vacation_on:  # switching it on twice keeps what was resumed since
             await self.async_set(ALL, dt_util.utcnow(), None, pause_id=VACATION_ID)
 
-    async def async_reconcile(self, _now: datetime | None = None, *, startup: bool = False) -> None:
-        """Switch automations off and on so they match the pauses right now."""
+    async def async_reconcile(self, _now: datetime | None = None, *, loaded: bool = False) -> None:
+        """Switch automations off and on so they match the pauses right now.
+
+        ``loaded`` means that Home Assistant has just loaded automations.
+        """
         # One at a time: two overlapping runs could each think the other's
         # automation is theirs and strand it switched off.
         async with self._lock:
-            await self._reconcile(startup)
+            await self._reconcile(loaded)
 
-    async def _reconcile(self, startup: bool) -> None:
+    async def _reconcile(self, loaded: bool) -> None:
         now = dt_util.utcnow()
         # Finished pauses are forgotten.
         self.pauses = [p for p in self.pauses if (end := self._bounds(p)[1]) is None or end > now]
@@ -221,17 +225,17 @@ class PauseManager:
                     wanted.setdefault(entity_id, pause["id"])
 
         to_off = []
-        restarted = []
+        back_on = []
         for entity_id, pause_id in wanted.items():
             state = self.hass.states.get(entity_id)
             is_on = state is not None and state.state == STATE_ON
             if entity_id in self.paused_by_us:
                 if self.paused_by_us[entity_id] not in active_ids:
                     self.paused_by_us[entity_id] = pause_id  # handed over to another pause
-                # Home Assistant may start it switched on: "initial_state: true", or a
+                # Home Assistant may load it switched on: "initial_state: true", or a
                 # power cut before it had saved that the automation was off.
-                if startup and is_on:
-                    restarted.append(entity_id)
+                if loaded and is_on:
+                    back_on.append(entity_id)
             elif is_on:
                 to_off.append(entity_id)
                 self.paused_by_us[entity_id] = pause_id
@@ -261,8 +265,8 @@ class PauseManager:
                     await self._on_start(resets)
                 except Exception:
                     _LOGGER.exception("Could not set devices to their default state")
-        if to_off or restarted:
-            await self._call("turn_off", [*to_off, *restarted])
+        if to_off or back_on:
+            await self._call("turn_off", [*to_off, *back_on])
         if to_on:
             await self._call("turn_on", to_on)
         self._save()
