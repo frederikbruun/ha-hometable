@@ -454,9 +454,11 @@ class HometablePanel extends LitElement {
 
   async _applyEnd(item) {
     try {
-      await this.hass.callWS({ type: "hometable/apply_end", automation_id: item.id });
+      const { failed } = await this.hass.callWS({ type: "hometable/apply_end", automation_id: item.id });
       this._offerReset = null;
-      this._showToast(this._t.resetDone);
+      this._showToast(
+        failed.length ? this._t.resetFailed(failed.map((e) => entityName(this.hass, e)).join(", ")) : this._t.resetDone
+      );
     } catch (err) {
       this._showToast(err?.message || String(err));
     }

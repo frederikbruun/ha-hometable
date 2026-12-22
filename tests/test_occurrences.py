@@ -100,7 +100,7 @@ def test_dst_day_has_fixed_wall_clock_times():
 
 
 def test_entity_datetime_occurs_once():
-    target = datetime(2026, 12, 15, 7, 15)
+    target = datetime(2026, 12, 15, 7, 15)  # noqa: DTZ001 - wall clock time
     resolvers = Resolvers(sun=sun, entity=lambda _: target)
     rule = TimeRule(
         "entity", start=TimePoint("entity", entity_id="sensor.alarm", offset=timedelta(minutes=-5)),

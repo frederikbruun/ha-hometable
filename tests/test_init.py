@@ -197,7 +197,7 @@ def test_schedule_fallback_for_older_home_assistant() -> None:
     from custom_components.hometable.overview import _read_schedule
 
     class OldSchedule:
-        _config = {"monday": [{"from": dtime(8, 0), "to": dtime(16, 0)}], "name": "Arbejde"}
+        _config = {"monday": [{"from": dtime(8, 0), "to": dtime(16, 0)}], "name": "Arbejde"}  # noqa: RUF012
 
     schedule = _read_schedule(OldSchedule())
     assert schedule["monday"][0]["to"] == dtime(16, 0)
@@ -306,10 +306,35 @@ async def test_running_schedule_edit_offers_to_reset_devices(
     )
     msg = await client.receive_json()
     assert msg["success"], msg
-    assert msg["result"]["applied"] == ["switch.kaffe"]
+    assert msg["result"] == {"applied": ["switch.kaffe"], "failed": []}
     assert [(c.domain, c.service, c.data["entity_id"]) for c in calls] == [
         ("switch", "turn_off", "switch.kaffe")
     ]
+
+
+async def test_one_dead_device_does_not_stop_the_rest(hass: HomeAssistant, hass_ws_client) -> None:
+    """Regression: a light that didn't answer left the other devices on, and blocked saving."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    model = validate_model(copy.deepcopy(RUNNING))
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "automation", {"automation": [to_automation(model, RUNNING_ID)]}
+    )
+    entry = MockConfigEntry(domain=DOMAIN, title="Hometable")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    async def dead(_call) -> None:
+        raise HomeAssistantError("no answer")
+
+    calls = []
+    hass.services.async_register("light", "turn_off", dead)
+    hass.services.async_register("switch", "turn_off", calls.append)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": "hometable/apply_end", "automation_id": RUNNING_ID})
+    assert (await client.receive_json())["result"] == {"applied": ["switch.kaffe"], "failed": ["light.stue"]}
+    assert len(calls) == 1
 
 
 async def test_not_running_needs_no_reset(hass: HomeAssistant, hass_ws_client, monkeypatch) -> None:

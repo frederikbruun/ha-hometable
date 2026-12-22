@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -29,6 +30,7 @@ from .const import (
 )
 from .occurrences import Resolvers, expand_rules, expand_schedule_helper
 from .parser import ALL_DAYS, TimeRule, describe_condition, parse_automation
+from .runs import logbook_start, runs_known_from
 from .schedule_model import (
     FALLBACK_SUN_MINUTES,
     condition_config,
@@ -38,7 +40,6 @@ from .schedule_model import (
     model_rule,
     step_rules,
 )
-from .runs import logbook_start, runs_known_from
 from .scheduler_import import scheduler_items
 from .targets import add_names, referenced_entities
 
@@ -434,6 +435,36 @@ def timed_automation_ids(hass: HomeAssistant) -> list[str]:
     return ids
 
 
+async def async_run_end(
+    hass: HomeAssistant, model: dict[str, Any], entity_ids: set[str] | None = None
+) -> tuple[list[str], list[str]]:
+    """Set a schedule's devices to their default state now; returns those done and those not.
+
+    One device that doesn't answer must not leave the others switched on.
+    """
+
+    async def run(call: dict[str, Any]) -> bool:
+        domain, service = call["action"].split(".", 1)
+        try:
+            await hass.services.async_call(
+                domain, service, call.get("data"), blocking=True, target=call["target"]
+            )
+        except Exception as err:  # noqa: BLE001 - every integration has its own kinds
+            _LOGGER.warning(
+                "Could not set %s to its default state: %s", call["target"]["entity_id"], err
+            )
+            return False
+        return True
+
+    calls = end_service_calls(model, entity_ids)
+    results = await asyncio.gather(*(run(call) for call in calls))
+    done: list[str] = []
+    failed: list[str] = []
+    for call, worked in zip(calls, results, strict=True):
+        (done if worked else failed).append(call["target"]["entity_id"])
+    return done, failed
+
+
 async def async_reset_running(hass: HomeAssistant, entity_ids: list[str]) -> None:
     """Run the end actions of Hometable schedules that are in their block right now."""
     component = _components(hass).get(AUTOMATION_DOMAIN)
@@ -443,10 +474,5 @@ async def async_reset_running(hass: HomeAssistant, entity_ids: list[str]) -> Non
         if entity.entity_id not in entity_ids:
             continue
         model = from_automation(getattr(entity, "raw_config", None))
-        if model is None or not is_active_now(hass, model):
-            continue
-        for call in end_service_calls(model):
-            domain, service = call["action"].split(".", 1)
-            await hass.services.async_call(
-                domain, service, call.get("data"), blocking=True, target=call["target"]
-            )
+        if model is not None and is_active_now(hass, model):
+            await async_run_end(hass, model)

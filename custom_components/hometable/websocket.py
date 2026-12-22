@@ -17,6 +17,7 @@ from .const import DOMAIN, MAX_DAYS, MAX_YEARS_AWAY
 from .overview import (
     AUTOMATION_DOMAIN,
     ENTITY_COMPONENTS,
+    async_run_end,
     build_overview,
     conflicts_for_model,
     fingerprint,
@@ -25,7 +26,6 @@ from .overview import (
 )
 from .pause import ALL, MAX_DAYS_AHEAD, MAX_PAUSES, TooManyPauses, day_start
 from .schedule_model import (
-    end_service_calls,
     from_automation,
     new_id,
     overnight_over_year,
@@ -437,11 +437,5 @@ async def ws_apply_end(
         connection.send_error(msg["id"], "not_found", "No Hometable schedule with this id.")
         return
     wanted = set(msg["entity_ids"]) if "entity_ids" in msg else None
-    applied = []
-    for call in end_service_calls(model, wanted):
-        domain, service = call["action"].split(".", 1)
-        await hass.services.async_call(
-            domain, service, call.get("data"), blocking=True, target=call["target"]
-        )
-        applied.append(call["target"]["entity_id"])
-    connection.send_result(msg["id"], {"applied": applied})
+    applied, failed = await async_run_end(hass, model, wanted)
+    connection.send_result(msg["id"], {"applied": applied, "failed": failed})

@@ -173,6 +173,7 @@ const da = {
   resetOnDelete: "Sæt enhederne til standardtilstand nu",
   offerReset: "Tidsplanen var i gang, da du slog den fra, så enhederne står stadig som under tidsplanen.",
   resetDone: "Enhederne er sat til standardtilstand",
+  resetFailed: (names) => `Kunne ikke sætte til standardtilstand: ${names}`,
   saved: "Tidsplanen er gemt",
   // editor
   editorNew: "Ny tidsplan",
@@ -415,6 +416,7 @@ const en = {
   resetOnDelete: "Set the devices to the default state now",
   offerReset: "The schedule was running when you turned it off, so the devices are still in the schedule's state.",
   resetDone: "Devices set to the default state",
+  resetFailed: (names) => `Could not set to the default state: ${names}`,
   saved: "Schedule saved",
   editorNew: "New schedule",
   editorEdit: "Edit schedule",
