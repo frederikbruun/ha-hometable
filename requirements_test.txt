@@ -1,4 +1,4 @@
 # Home Assistant's own test helpers. The version is the Home Assistant version tested against.
-pytest-homeassistant==2026.12.3
+pytest-homeassistant==2026.12.4
 # Needed because Hometable registers a sidebar panel.
 home-assistant-frontend
